@@ -1,9 +1,9 @@
 # Product Requirements Document: Branching LLM Chat Application
 
 **Working Title:** Branching
-**Document Version:** 1.0
+**Document Version:** 1.1
 **Date:** 2026-03-11
-**Status:** Draft
+**Status:** Draft — All requirements confirmed
 
 ---
 
@@ -19,12 +19,13 @@
    - 6.2 [Chat View](#62-chat-view)
    - 6.3 [Tree View](#63-tree-view)
    - 6.4 [Branching](#64-branching)
-   - 6.5 [Message Editing](#65-message-editing)
-   - 6.6 [LLM & Model Configuration](#66-llm--model-configuration)
-   - 6.7 [System Prompts](#67-system-prompts)
-   - 6.8 [Search](#68-search)
-   - 6.9 [Export](#69-export)
-   - 6.10 [Streaming Responses](#610-streaming-responses)
+   - 6.5 [Regenerate](#65-regenerate)
+   - 6.6 [Message Editing](#66-message-editing)
+   - 6.7 [LLM & Model Configuration](#67-llm--model-configuration)
+   - 6.8 [System Prompts](#68-system-prompts)
+   - 6.9 [Search](#69-search)
+   - 6.10 [Export](#610-export)
+   - 6.11 [Streaming Responses](#611-streaming-responses)
 7. [UI/UX Specification](#7-uiux-specification)
    - 7.1 [Design Language](#71-design-language)
    - 7.2 [Layout & Navigation](#72-layout--navigation)
@@ -109,8 +110,8 @@ A researcher, developer, or knowledge worker running the app locally. They use L
 |-------|-----------|-------|
 | Frontend | Next.js 14+ (App Router), React 18+, TypeScript | |
 | Styling | Tailwind CSS | Custom theme tokens for vine/branch design system |
-| Tree Visualization | React Flow or D3.js | For the interactive tree view |
-| State Management | Zustand or React Context + useReducer | |
+| Tree Visualization | React Flow | For the interactive tree view |
+| State Management | Zustand | |
 | Backend | Python 3.12+, FastAPI | Async throughout |
 | LLM Integration | [Strands](https://strandsagents.com/) library | Custom base URL support via `.env` |
 | Database | PostgreSQL 16 | Via SQLAlchemy ORM + Alembic migrations |
@@ -152,6 +153,7 @@ Node (1) ──< (many) Node  [self-referential: parent → children]
 | `model_id` | VARCHAR(255) | NULLABLE | Model used to generate this node (assistant nodes only) |
 | `created_at` | TIMESTAMPTZ | NOT NULL | |
 | `depth` | INTEGER | NOT NULL | Distance from root (root = 0). Denormalized for query performance |
+| `is_incomplete` | BOOLEAN | NOT NULL, DEFAULT false | True if generation was interrupted and content is partial |
 
 **Notes:**
 - The root node is always a `user` message (or a virtual root with an optional system prompt).
@@ -200,7 +202,7 @@ To reconstruct the message array sent to the LLM for any given node, the backend
 #### 6.1.3 Deleting a Conversation
 
 - Users can delete a conversation from the sidebar (right-click context menu or hover trash icon).
-- Deletion is soft-confirmed with a simple inline confirmation prompt ("Delete? [Yes] [Cancel]") — no modal.
+- Deletion requires confirmation via a **modal dialog** ("Are you sure? This cannot be undone.") before proceeding.
 - Deleting a conversation cascades to all its nodes.
 
 ### 6.2 Chat View
@@ -211,12 +213,14 @@ The chat view is the primary interaction surface. It shows a **linear slice** of
 
 - Messages alternate between user (right-aligned, accent-colored bubble) and assistant (left-aligned, card-style).
 - Assistant message content is rendered as Markdown (with syntax highlighting for code blocks).
+- **Code blocks** include a copy-to-clipboard button in the top-right corner of every code block.
 - Each message displays:
   - Role indicator (subtle icon/label)
   - Timestamp (relative: "2 minutes ago"; absolute on hover)
   - Model badge on assistant messages (e.g. `gpt-4o`)
   - **Branch button** (always visible — see §6.4)
   - **Edit button** (conditionally available — see §6.5)
+  - **Regenerate button** on the most recent assistant message only (see §6.6)
   - **Child branch navigator** if the node has multiple children (see §6.2.2)
 
 #### 6.2.2 Branch Navigation Within Chat View
@@ -227,9 +231,10 @@ When a node has more than one child (i.e., the user has previously branched from
 ← Branch 2 of 3 →
 ```
 
-- Left/right arrows switch between sibling branches, updating the chat view to show the selected branch's descendant path.
+- Left/right arrows cycle between sibling branches, updating the chat view to show the selected branch's descendant path.
 - The navigator is subtle and styled to match the vine/branch theme (e.g., a small forked branch icon).
-- The currently active branch is highlighted.
+- The currently active branch index is displayed (e.g. "2 of 3").
+- **To navigate to a specific branch by content, the user should switch to Tree View** — the branch navigator in Chat View is intentionally minimal. Its purpose is orientation, not deep navigation.
 
 #### 6.2.3 Message Input
 
@@ -237,6 +242,7 @@ When a node has more than one child (i.e., the user has previously branched from
 - Keyboard shortcut: `Enter` submits, `Shift+Enter` inserts a newline.
 - A model selector dropdown sits next to the submit button, showing the current model with the ability to change it before submitting.
 - While the LLM is generating a response, the input is disabled and a stop button replaces the submit button. The stop button cancels the stream.
+- **Only one generation may be active at a time.** If a generation is already in progress (e.g., in another part of the tree), the submit button is disabled and a subtle indicator notes that the app is busy. The user must wait for or cancel the active stream before starting a new one.
 
 ### 6.3 Tree View
 
@@ -245,10 +251,11 @@ The tree view provides a visual, navigable map of the entire conversation tree.
 #### 6.3.1 Layout
 
 - **Orientation:** Left-to-right. The root node is anchored to the left edge; branches extend rightward.
+- **Granularity:** **Every individual message node** — both user and assistant — is represented as its own node in the tree. Nothing is collapsed, summarized, or grouped. A conversation with 20 messages and 3 branches will show all 20+ nodes individually connected.
 - **Node representation:** Each node is a small card/pill containing:
-  - Role icon (user/assistant)
+  - Role icon (user = person icon, assistant = sparkle icon) — this is the **only** visual distinction between user and assistant node types. Both use the same background color and shape; role is communicated by icon alone.
   - A truncated preview of the message content (first ~40 characters)
-  - Model badge (assistant nodes only)
+  - Model badge (assistant nodes only, very subtle)
 - **Edges:** Animated vine/branch SVG paths connecting parent to children. Edges use a natural, slightly curved organic line style (cubic bezier curves) rather than straight lines or harsh elbows.
 
 #### 6.3.2 Interaction
@@ -257,6 +264,7 @@ The tree view provides a visual, navigable map of the entire conversation tree.
 - **Fit to screen:** A "fit view" button centers and scales the tree to fit the viewport.
 - **Node click:** Clicking any node switches the app to Chat View, navigated to that node's branch (the view scrolls to show that node as the bottom of the active path).
 - **Active path highlight:** The ancestor chain from root to the currently active node is visually distinguished (highlighted edges, slightly brighter node cards).
+- **Auto-center on open:** When switching from Chat View to Tree View, the canvas automatically pans and zooms to **center on the currently active node**. The active path is highlighted immediately.
 - **Mini-map:** An optional mini-map in the corner for large trees, showing a zoomed-out overview with a viewport indicator.
 
 #### 6.3.3 View Toggle
@@ -273,7 +281,7 @@ Branching is the central mechanic of the application.
 
 - Every **assistant message** displays a **branch button** — a small icon always visible in the message's action toolbar (not just on hover).
 - Clicking the branch button creates a new branch from that assistant message:
-  1. A new empty user input appears immediately below the branched message in Chat View (or the view switches to that node with an active input).
+  1. The chat view **scrolls to the bottom** and the message input at the bottom is focused, clearly indicating a branch context (e.g. a subtle "Branching from [message preview]..." label appears above the input).
   2. The user types their new message and submits.
   3. A new `user` node is created as a child of the branched `assistant` node.
   4. The LLM is called with the full ancestor context + the new user message.
@@ -291,7 +299,23 @@ Branching is the central mechanic of the application.
 - Branches are not explicitly named by the user. They are implicitly identified by the content of the first user message in that branch.
 - In the branch navigator (§6.2.2) and tree view, branches are differentiated by their first-message preview text.
 
-### 6.5 Message Editing
+### 6.5 Regenerate
+
+The **Regenerate** button appears on the **most recent assistant message only** (i.e., the deepest assistant node in the current active path).
+
+#### 6.5.1 Behavior
+
+- Clicking Regenerate **creates a new sibling node** — it does not overwrite the existing response. Mechanically, it is equivalent to branching from the parent user node and re-calling the LLM with the same context.
+- The new response streams in and becomes the active branch.
+- The original response remains accessible via the branch navigator (`← Branch 1 of 2 →`).
+- Regeneration uses the currently selected model in the input dropdown (which may differ from the model that generated the original response).
+
+#### 6.5.2 Placement
+
+- The regenerate button (circular arrows icon) is visible only on the last assistant message.
+- It is hidden on any assistant message that is not the deepest in the current path.
+
+### 6.6 Message Editing
 
 #### 6.5.1 Rules
 
@@ -309,9 +333,9 @@ Branching is the central mechanic of the application.
 5. The LLM is re-called with the updated context. The existing assistant child node's content is **replaced** (since it was a leaf, it has no further children to disrupt).
 6. Clicking "Cancel" discards changes and reverts to the original content.
 
-### 6.6 LLM & Model Configuration
+### 6.7 LLM & Model Configuration
 
-#### 6.6.1 Provider Configuration via `.env`
+#### 6.7.1 Provider Configuration via `.env`
 
 LLM providers are configured via environment variables in the backend's `.env` file. The application uses the **Strands** library for all LLM calls, leveraging its support for custom base URLs.
 
@@ -340,37 +364,37 @@ LLM_PROVIDER_3_MODELS="claude-opus-4-6,claude-sonnet-4-6"
 DEFAULT_MODEL="gpt-4o"
 ```
 
-#### 6.6.2 Model Selector UI
+#### 6.7.2 Model Selector UI
 
 - The model selector is a grouped dropdown in the chat input area.
 - Models are grouped by provider name.
 - The currently selected model is shown in a compact badge.
 - The user's last-used model persists in `localStorage` / application state.
-- Model selection can be changed per-message (it will be stored on the resulting node).
+- **Model selection is per-message:** the user can freely change the model before any submission. Each assistant node records the model that generated it. Different branches in the same conversation may use different models. There is no conversation-level model lock.
 
-#### 6.6.3 Strands Integration
+#### 6.7.3 Strands Integration
 
 - The FastAPI backend uses Strands to instantiate an LLM client for each request, configured with the appropriate `base_url` and `api_key` from the environment.
 - The full message history (reconstructed from the node ancestry) is passed to Strands as the conversation context.
 - Streaming is handled via Strands' streaming APIs, forwarded to the frontend via Server-Sent Events (SSE).
 
-### 6.7 System Prompts
+### 6.8 System Prompts
 
-#### 6.7.1 Global System Prompt
+#### 6.8.1 Global System Prompt
 
 - Configurable in a **Settings** panel (accessible from the sidebar footer or a settings icon).
 - Applied to all new conversations unless overridden.
 - If left blank, no system prompt is sent to the LLM.
 - Stored in the `settings` table under key `global_system_prompt`.
 
-#### 6.7.2 Per-Conversation System Prompt
+#### 6.8.2 Per-Conversation System Prompt
 
 - Configurable when creating a new conversation (via an expandable "Advanced" section in the new chat view) or by editing the conversation settings post-creation (via a settings icon in the chat header).
 - If set, overrides the global system prompt for that conversation.
 - If left blank/null, the global system prompt is used.
 - Stored on the `conversations` table as `system_prompt`.
 
-#### 6.7.3 Prompt Resolution Order
+#### 6.8.3 Prompt Resolution Order
 
 ```
 Per-conversation system prompt (if set)
@@ -378,13 +402,13 @@ Per-conversation system prompt (if set)
         └── else: No system prompt
 ```
 
-### 6.8 Search
+### 6.9 Search
 
-#### 6.8.1 Scope
+#### 6.9.1 Scope
 
 Full-text search across all conversation node content (both user and assistant messages).
 
-#### 6.8.2 UI
+#### 6.9.2 UI
 
 - A search icon in the sidebar header opens a search input.
 - Results appear in a list below the input, showing:
@@ -393,36 +417,36 @@ Full-text search across all conversation node content (both user and assistant m
   - Timestamp
 - Clicking a result opens that conversation's chat view, navigated to the matching node.
 
-#### 6.8.3 Implementation
+#### 6.9.3 Implementation
 
 - PostgreSQL full-text search (`tsvector` / `to_tsquery`) on the `nodes.content` column.
 - Results ranked by relevance.
 - Debounced at 300ms (no need to submit; results update as the user types).
 
-### 6.9 Export
+### 6.10 Export
 
 Users can export a conversation branch or the entire tree.
 
-#### 6.9.1 Export Scopes
+#### 6.10.1 Export Scopes
 
 | Scope | Description |
 |-------|-------------|
 | **Current branch** | Export only the active linear path from root to the current node |
 | **Full tree** | Export every node in the conversation tree |
 
-#### 6.9.2 Export Formats
+#### 6.10.2 Export Formats
 
 | Format | Description |
 |--------|-------------|
 | **Markdown** | Clean, human-readable `.md` file. Branches in "full tree" export are represented as nested sections. |
 | **JSON** | Raw tree structure with all node metadata. Useful for reimporting or programmatic processing. |
 
-#### 6.9.3 Access
+#### 6.10.3 Access
 
 - Export is available via a menu in the chat header (or conversation item in the sidebar).
 - A format selector and scope selector appear before download begins.
 
-### 6.10 Streaming Responses
+### 6.11 Streaming Responses
 
 - All LLM responses are streamed token-by-token.
 - The frontend subscribes to a Server-Sent Events (SSE) endpoint for each generation request.
@@ -433,6 +457,15 @@ Users can export a conversation branch or the entire tree.
   2. Saves whatever content has been generated so far to the node.
   3. Returns the chat view to an idle state.
 - Code blocks in streaming responses are syntax-highlighted incrementally as they are received.
+
+#### Stream Failure Handling
+
+If a stream fails mid-generation due to a network error or provider error:
+1. The backend **automatically retries once** immediately.
+2. If the retry succeeds, streaming continues from where it left off (or restarts — whichever Strands supports).
+3. If the retry also fails, the partial content generated so far is **saved to the node** and the node is marked with an `incomplete` flag.
+4. The frontend shows a subtle inline error indicator on the incomplete node (e.g. a warning icon with "Response incomplete — generation failed").
+5. The user may branch from the incomplete node or delete it and try again.
 
 ---
 
@@ -513,10 +546,14 @@ The app uses a two-panel layout:
 - **Header:** App logo (stylized branching vine wordmark) + collapse button.
 - **New Chat button:** Prominent at the top. Creates a new, empty chat session and focuses the input.
 - **Search bar:** Below "New Chat". Typing filters/searches the conversation list (see §6.8).
-- **Conversation list:** Sorted by `updated_at` descending. Each item shows:
-  - Conversation title (truncated to 1 line)
-  - Relative timestamp ("Yesterday", "3 days ago")
-  - On hover: rename (pencil) and delete (trash) icon buttons
+- **Conversation list:** Sorted by `updated_at` descending, grouped under date headings:
+  - **Today**
+  - **Yesterday**
+  - **Last 7 Days**
+  - **Last 30 Days**
+  - **Older**
+  - Each item shows: conversation title (truncated to 1 line) + relative timestamp on hover
+  - On hover: rename (pencil) and delete (trash) icon buttons appear
 - **Settings link:** Bottom of sidebar. Opens a slide-over settings panel.
 
 ### 7.4 View: Chat View
@@ -524,7 +561,7 @@ The app uses a two-panel layout:
 Layout (top to bottom):
 
 1. **Chat header bar:**
-   - Left: Conversation title (editable inline on click) + branch path breadcrumb (subtle, showing "Branch 2 of 3" if in a non-primary branch)
+   - Left: Conversation title (editable inline on click) + **branch badge** — a subtle pill/tag always visible when the user is not on the primary (first) branch path. Example: `[ Branch 2 ]`. This gives constant spatial awareness without being intrusive.
    - Right: System prompt settings icon, Export menu, Chat/Tree view toggle button
 
 2. **Message thread:** Scrollable message list (newest at bottom). Auto-scrolls to bottom on new messages.
@@ -535,11 +572,14 @@ Layout (top to bottom):
    - Submit button (`↑` icon) / Stop button (square icon during streaming)
    - Character count (optional, shown near limit)
 
-**Empty state (new chat):** A centered welcome panel with:
-- App name and tagline
-- Example prompts as clickable chips
-- Model selector
-- Message input
+**Empty / Welcome state:** When no conversation is selected (or on first launch with no history), the main area shows a **branded splash screen**:
+- The app's vine/branch logo prominently centered
+- App name **"Branching"** in large heading typography
+- A short tagline (e.g. *"Explore every direction. Lose nothing."*)
+- Animated background: slowly drifting vine/tendril SVGs in `--color-border` tones
+- A centered message input box below the branding to immediately start a new conversation
+- Model selector and optional example prompt chips below the input
+- The splash transitions out smoothly as soon as the user starts typing or submits their first message
 
 ### 7.5 View: Tree View
 
@@ -550,8 +590,8 @@ Layout (top to bottom):
   - Zoom In / Zoom Out
   - Mini-map toggle
 - **Node cards:**
-  - User nodes: slightly darker, rounded rectangle, user icon
-  - Assistant nodes: slightly lighter, rounded rectangle, robot/sparkle icon + model badge
+  - All nodes: same background color and rounded rectangle shape. Role is communicated **by icon only** (person icon for user, sparkle icon for assistant). This keeps the tree visually clean and avoids color noise.
+  - Assistant nodes additionally show a very subtle model badge.
   - Active path nodes: glowing `--color-accent-primary` border
   - Hover state: subtle elevation + cursor pointer
 - **Edges:**
@@ -559,7 +599,8 @@ Layout (top to bottom):
   - Active path edges: color `--color-accent-secondary`, slightly thicker
   - Animated dashes on edges leading to nodes currently streaming
 - **Node tooltips:** Hovering a node shows the full message content in a tooltip (max 300 chars, then truncated).
-- **Click to navigate:** Clicking any node switches to Chat View at that node's path.
+- **Click to navigate:** Clicking any node switches to Chat View at that node's path. This is the **primary mechanism for switching branches** — users navigate to a specific branch by clicking its node in the tree view, then return to chat view.
+- **Read-only canvas:** The tree view is navigational only. Nodes cannot be dragged or rearranged.
 
 ### 7.6 Animations
 
@@ -693,6 +734,9 @@ LLM_PROVIDER_2_MODELS=llama3.2,mistral
 
 # Default model
 DEFAULT_MODEL=gpt-4o
+
+# Node limit per conversation (hard cap — creation is blocked above this number)
+MAX_NODES_PER_CONVERSATION=1000
 ```
 
 **`frontend/.env.local` (auto-configured by Docker Compose):**
@@ -732,7 +776,12 @@ branching/
 │   ├── package.json
 │   ├── tailwind.config.ts
 │   └── src/
-│       ├── app/              # Next.js App Router pages
+│       ├── app/
+│       │   ├── page.tsx          # Splash / welcome (no conversation selected)
+│       │   └── chat/
+│       │       └── [convId]/
+│       │           └── [nodeId]/ # Deep-linked conversation+node view
+│       │               └── page.tsx
 │       ├── components/
 │       │   ├── chat/         # Chat view components
 │       │   ├── tree/         # Tree view components
@@ -808,18 +857,9 @@ The following are explicitly excluded from v1:
 
 ---
 
-## 12. Open Questions & Future Considerations
+## 12. Future Considerations
 
-### Open Questions
-
-| # | Question | Impact |
-|---|----------|--------|
-| 1 | Should the tree view support drag-to-rearrange nodes, or is it purely read-only? | Tree view scope |
-| 2 | Should the branch navigator (§6.2.2) also show branch "labels" (first-message preview), or just `Branch N of M`? | Chat view UX |
-| 3 | What is the desired behavior if a Strands stream fails mid-generation — should partial content be kept? | Reliability |
-| 4 | Should there be a max tree depth or max nodes per conversation, or is it truly unlimited? | Performance/DB |
-
-### Future Considerations (Post-v1)
+### Post-v1 Ideas
 
 - **Light mode / theme customization**
 - **Multimodal support** (image attachments to user messages)

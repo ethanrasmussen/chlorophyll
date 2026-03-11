@@ -1,0 +1,141 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root {
+  --font-inter: 'Inter', system-ui, sans-serif;
+  --font-jetbrains: 'JetBrains Mono', monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  background-color: #0f1412;
+  color: #dce8e3;
+  font-family: var(--font-inter);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a3d38;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #4d6b62;
+}
+
+/* React Flow overrides */
+.react-flow__background {
+  background-color: #0f1412 !important;
+}
+.react-flow__minimap {
+  background-color: #161e1b !important;
+  border: 1px solid #2a3d38;
+  border-radius: 8px;
+}
+.react-flow__controls {
+  background-color: #161e1b !important;
+  border: 1px solid #2a3d38 !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+.react-flow__controls-button {
+  background-color: #161e1b !important;
+  border-bottom: 1px solid #2a3d38 !important;
+  color: #7fa898 !important;
+}
+.react-flow__controls-button:hover {
+  background-color: #1e2d29 !important;
+  color: #a8d4c2 !important;
+}
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+/* Custom prose for markdown messages */
+.message-prose {
+  line-height: 1.65;
+  font-size: 14px;
+  color: #dce8e3;
+}
+.message-prose p { margin: 0 0 0.75rem 0; }
+.message-prose p:last-child { margin-bottom: 0; }
+.message-prose h1, .message-prose h2, .message-prose h3,
+.message-prose h4, .message-prose h5, .message-prose h6 {
+  font-weight: 600;
+  margin: 1rem 0 0.5rem 0;
+  color: #a8d4c2;
+}
+.message-prose h1 { font-size: 1.25rem; }
+.message-prose h2 { font-size: 1.1rem; }
+.message-prose h3 { font-size: 1rem; }
+.message-prose ul, .message-prose ol {
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+.message-prose li { margin: 0.2rem 0; }
+.message-prose strong { color: #a8d4c2; font-weight: 600; }
+.message-prose em { font-style: italic; }
+.message-prose code {
+  font-family: var(--font-jetbrains);
+  font-size: 12px;
+  background: #1e2d29;
+  border: 1px solid #2a3d38;
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #a8d4c2;
+}
+.message-prose blockquote {
+  border-left: 3px solid #4d8c74;
+  padding-left: 1rem;
+  margin: 0.5rem 0;
+  color: #7fa898;
+}
+.message-prose a {
+  color: #7fb5a0;
+  text-decoration: underline;
+}
+.message-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 13px;
+}
+.message-prose th, .message-prose td {
+  border: 1px solid #2a3d38;
+  padding: 6px 10px;
+}
+.message-prose th {
+  background: #1e2d29;
+  color: #a8d4c2;
+  font-weight: 600;
+}
+.message-prose hr {
+  border: none;
+  border-top: 1px solid #2a3d38;
+  margin: 1rem 0;
+}
+
+/* Typing indicator dots */
+@keyframes typing-dot {
+  0%, 80%, 100% { transform: scale(0.7); opacity: 0.4; }
+  40% { transform: scale(1); opacity: 1; }
+}
+.typing-dot:nth-child(1) { animation: typing-dot 1.2s ease-in-out infinite 0s; }
+.typing-dot:nth-child(2) { animation: typing-dot 1.2s ease-in-out infinite 0.2s; }
+.typing-dot:nth-child(3) { animation: typing-dot 1.2s ease-in-out infinite 0.4s; }

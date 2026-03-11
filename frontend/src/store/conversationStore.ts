@@ -320,16 +320,17 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       if (err?.name === 'AbortError') {
         // User cancelled — keep partial content
         if (realNodeId && accumulated) {
+          const confirmedNodeId: string = realNodeId
           set(s => ({
             isGenerating: false,
             currentPath: s.currentPath.map(n =>
-              n.id === '__streaming__' || n.id === realNodeId
-                ? { ...n, id: realNodeId, content: accumulated, is_incomplete: true }
+              n.id === '__streaming__' || n.id === confirmedNodeId
+                ? { ...n, id: confirmedNodeId, content: accumulated, is_incomplete: true }
                 : n
             ),
             treeNodes: s.treeNodes.map(n =>
-              n.id === '__streaming__' || n.id === realNodeId
-                ? { ...n, id: realNodeId, content: accumulated, is_incomplete: true }
+              n.id === '__streaming__' || n.id === confirmedNodeId
+                ? { ...n, id: confirmedNodeId, content: accumulated, is_incomplete: true }
                 : n
             ),
           }))

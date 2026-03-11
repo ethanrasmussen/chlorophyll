@@ -1,6 +1,5 @@
 'use client'
-import { useEffect, useRef } from 'react'
-import { use } from 'react'
+import { useEffect } from 'react'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { ChatView } from '@/components/chat/ChatView'
 import { TreeView } from '@/components/tree/TreeView'
@@ -8,14 +7,13 @@ import { useConversationStore } from '@/store/conversationStore'
 import { useUIStore } from '@/store/uiStore'
 
 interface ChatPageProps {
-  params: Promise<{ convId: string; nodeId: string }>
+  params: { convId: string; nodeId: string }
 }
 
 export default function ChatPage({ params }: ChatPageProps) {
-  const { convId, nodeId } = use(params)
+  const { convId, nodeId } = params
   const { loadConversations, loadModels, setActiveConversation, setActiveNode, activeConversationId } = useConversationStore()
   const { activeView } = useUIStore()
-  const initializedRef = useRef(false)
 
   useEffect(() => {
     const init = async () => {

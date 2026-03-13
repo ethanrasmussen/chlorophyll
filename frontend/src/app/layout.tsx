@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'Branching',
+  title: 'Chlorophyll',
   description: 'Explore every direction. Lose nothing.',
 }
 

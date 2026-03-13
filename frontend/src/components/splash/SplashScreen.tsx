@@ -59,7 +59,7 @@ export function SplashScreen() {
             </svg>
           </div>
           <div className="text-center">
-            <h1 className="text-4xl font-bold text-text-primary tracking-tight mb-2">Branching</h1>
+            <h1 className="text-4xl font-bold text-text-primary tracking-tight mb-2">Chlorophyll</h1>
             <p className="text-text-secondary text-base">Explore every direction. Lose nothing.</p>
           </div>
         </div>

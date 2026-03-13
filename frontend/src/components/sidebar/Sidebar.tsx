@@ -61,7 +61,7 @@ export function Sidebar() {
               <circle cx="8" cy="12" r="1.5" fill="#7fb5a0"/>
               <circle cx="18" cy="9" r="1.5" fill="#7fb5a0"/>
             </svg>
-            <span className="font-semibold text-text-primary text-sm tracking-tight">Branching</span>
+            <span className="font-semibold text-text-primary text-sm tracking-tight">Chlorophyll</span>
           </div>
           <button
             onClick={toggleSidebar}

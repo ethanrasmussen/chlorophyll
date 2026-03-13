@@ -4,8 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.router import api_router
 
 app = FastAPI(
-    title="Branching API",
-    description="Backend for the Branching LLM chat application",
+    title="Chlorophyll API",
+    description="Backend for the Chlorophyll LLM chat application",
     version="1.0.0",
 )
 

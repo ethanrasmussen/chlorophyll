@@ -1,5 +1,6 @@
 'use client'
 import { useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { ChatView } from '@/components/chat/ChatView'
 import { TreeView } from '@/components/tree/TreeView'
@@ -12,9 +13,21 @@ interface ChatPageProps {
 
 export default function ChatPage({ params }: ChatPageProps) {
   const { convId, nodeId } = params
-  const { loadConversations, loadModels, setActiveConversation, setActiveNode, activeConversationId } = useConversationStore()
+  const router = useRouter()
+  const {
+    loadConversations,
+    loadModels,
+    setActiveConversation,
+    setActiveNode,
+    activeConversationId,
+    activeNodeId,
+    isGenerating,
+  } = useConversationStore()
   const { activeView } = useUIStore()
 
+  // Initialize conversation state from URL params.
+  // Skip if we already have the right conversation loaded (e.g. navigated here
+  // from the splash screen mid-stream — the store state is already correct).
   useEffect(() => {
     const init = async () => {
       await loadConversations()
@@ -22,17 +35,36 @@ export default function ChatPage({ params }: ChatPageProps) {
 
       if (nodeId === 'new') {
         await setActiveConversation(convId)
-      } else {
-        // Load conversation context
-        if (activeConversationId !== convId) {
-          await setActiveConversation(convId)
-        }
-        // Navigate to specific node
-        await setActiveNode(nodeId)
+        return
       }
+
+      // Already tracking this conversation and either streaming is in progress
+      // or we're already on the right node — don't overwrite store state.
+      if (activeConversationId === convId && (isGenerating || activeNodeId === nodeId)) {
+        return
+      }
+
+      if (activeConversationId !== convId) {
+        await setActiveConversation(convId)
+      }
+      await setActiveNode(nodeId)
     }
     init()
   }, [convId, nodeId])
+
+  // Keep the URL in sync with the active node so that after a stream completes
+  // (and activeNodeId becomes the assistant node ID) the address bar reflects
+  // the current position and refreshing works correctly.
+  useEffect(() => {
+    if (
+      activeNodeId &&
+      activeNodeId !== nodeId &&
+      activeConversationId === convId &&
+      !isGenerating
+    ) {
+      router.replace(`/chat/${convId}/${activeNodeId}`)
+    }
+  }, [activeNodeId, isGenerating])
 
   return (
     <div className="flex h-full">

@@ -19,9 +19,6 @@ router = APIRouter(
     tags=["generation"],
 )
 
-# Track active generation node IDs globally (one at a time)
-_active_generation: dict = {"node_id": None}
-
 
 @router.post("/generate")
 async def generate_response(
@@ -40,13 +37,6 @@ async def generate_response(
         raise HTTPException(status_code=404, detail="Node not found")
     if user_node.role != "user":
         raise HTTPException(status_code=422, detail="Can only generate responses for user nodes")
-
-    # Enforce single active generation
-    if _active_generation["node_id"] is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Another generation is already in progress. Cancel it first.",
-        )
 
     # Validate model
     provider = settings.get_provider_for_model(data.model_id)
@@ -71,8 +61,6 @@ async def generate_response(
     )
     await db.commit()
 
-    _active_generation["node_id"] = str(assistant_node.id)
-
     async def event_stream():
         full_content = ""
         failed = False
@@ -88,7 +76,6 @@ async def generate_response(
                 await conv_svc.update_node_content(
                     db, assistant_node.id, full_content, is_incomplete=False
                 )
-                # Update last_opened_node_id
                 from app.schemas.schemas import ConversationUpdate
                 await conv_svc.update_conversation(
                     db, conv_id,
@@ -104,7 +91,6 @@ async def generate_response(
         except Exception as exc:
             failed = True
             logger.error("Generation error for node %s: %s", assistant_node.id, exc)
-            # Save partial content as incomplete
             try:
                 async with db.begin_nested():
                     await conv_svc.update_node_content(
@@ -115,9 +101,7 @@ async def generate_response(
                 pass
             yield f"event: error\ndata: {json.dumps({'error': str(exc), 'node_id': str(assistant_node.id)})}\n\n"
         finally:
-            _active_generation["node_id"] = None
             if failed and not full_content:
-                # Delete empty incomplete node
                 try:
                     await conv_svc.delete_node(db, assistant_node.id)
                     await db.commit()
@@ -141,9 +125,3 @@ async def cancel_generation(
 ):
     """Cancel an in-progress generation for a node."""
     llm_svc.cancel_stream(str(node_id))
-    _active_generation["node_id"] = None
-
-
-@router.get("/generation/status")
-async def get_generation_status():
-    return {"active_node_id": _active_generation.get("node_id")}

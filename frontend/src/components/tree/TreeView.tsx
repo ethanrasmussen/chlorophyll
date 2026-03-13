@@ -14,65 +14,100 @@ import ReactFlow, {
 } from 'reactflow'
 import dagre from '@dagrejs/dagre'
 import 'reactflow/dist/style.css'
-import { ConversationNode, ConversationNodeData } from './ConversationNode'
+import { PairNode, PairNodeData } from './ConversationNode'
 import { ConversationEdge, ConversationEdgeData } from './ConversationEdge'
 import { useConversationStore } from '@/store/conversationStore'
 import { useUIStore } from '@/store/uiStore'
 import { ChatHeader } from '@/components/chat/ChatHeader'
 import type { Node as ApiNode } from '@/lib/api'
 
-const nodeTypes = { conversationNode: ConversationNode }
+const nodeTypes = { pairNode: PairNode }
 const edgeTypes = { conversationEdge: ConversationEdge }
 
-const NODE_WIDTH = 200
-const NODE_HEIGHT = 72
+const NODE_WIDTH = 220
+const NODE_HEIGHT = 100
 
-function layoutNodes(
-  apiNodes: ApiNode[],
+interface NodePair {
+  userNode: ApiNode
+  assistantNode: ApiNode | null
+}
+
+function buildPairs(apiNodes: ApiNode[]): NodePair[] {
+  return apiNodes
+    .filter(n => n.role === 'user')
+    .map(userNode => {
+      const assistantNode =
+        apiNodes.find(n => n.parent_id === userNode.id && n.role === 'assistant') ?? null
+      return { userNode, assistantNode }
+    })
+}
+
+function layoutPairs(
+  pairs: NodePair[],
   activePathIds: Set<string>,
   activeNodeId: string | null,
 ): { rfNodes: RFNode[]; rfEdges: RFEdge[] } {
-  if (apiNodes.length === 0) return { rfNodes: [], rfEdges: [] }
+  if (pairs.length === 0) return { rfNodes: [], rfEdges: [] }
+
+  // Map assistant node id → pair (for building edges)
+  const asstToPair = new Map<string, NodePair>()
+  pairs.forEach(p => {
+    if (p.assistantNode) asstToPair.set(p.assistantNode.id, p)
+  })
 
   const g = new dagre.graphlib.Graph()
   g.setDefaultEdgeLabel(() => ({}))
-  g.setGraph({ rankdir: 'LR', nodesep: 60, ranksep: 100, marginx: 40, marginy: 40 })
+  g.setGraph({ rankdir: 'LR', nodesep: 70, ranksep: 110, marginx: 40, marginy: 40 })
 
-  apiNodes.forEach(n => g.setNode(n.id, { width: NODE_WIDTH, height: NODE_HEIGHT }))
-  apiNodes.forEach(n => {
-    if (n.parent_id) g.setEdge(n.parent_id, n.id)
+  pairs.forEach(p => g.setNode(p.userNode.id, { width: NODE_WIDTH, height: NODE_HEIGHT }))
+
+  // Edge from pair A → pair B when B's userNode.parent_id === A's assistantNode.id
+  pairs.forEach(p => {
+    if (!p.userNode.parent_id) return
+    const parentPair = asstToPair.get(p.userNode.parent_id)
+    if (parentPair) g.setEdge(parentPair.userNode.id, p.userNode.id)
   })
 
   dagre.layout(g)
 
-  const rfNodes: RFNode<ConversationNodeData>[] = apiNodes.map(n => {
-    const pos = g.node(n.id)
+  const isPairActive = (p: NodePair) =>
+    activePathIds.has(p.userNode.id) ||
+    (p.assistantNode != null && activePathIds.has(p.assistantNode.id))
+
+  const isPairCurrent = (p: NodePair) =>
+    p.userNode.id === activeNodeId ||
+    (p.assistantNode != null && p.assistantNode.id === activeNodeId)
+
+  const rfNodes: RFNode<PairNodeData>[] = pairs.map(p => {
+    const pos = g.node(p.userNode.id)
     return {
-      id: n.id,
-      type: 'conversationNode',
+      id: p.userNode.id,
+      type: 'pairNode',
       position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - NODE_HEIGHT / 2 },
       data: {
-        role: n.role,
-        content: n.content,
-        model_id: n.model_id,
-        is_incomplete: n.is_incomplete,
-        isInActivePath: activePathIds.has(n.id),
-        isActive: n.id === activeNodeId,
+        userContent: p.userNode.content,
+        assistantContent: p.assistantNode?.content ?? null,
+        assistantModel: p.assistantNode?.model_id ?? null,
+        assistantIncomplete: p.assistantNode?.is_incomplete ?? false,
+        isInActivePath: isPairActive(p),
+        isActive: isPairCurrent(p),
       },
     }
   })
 
-  const rfEdges: RFEdge<ConversationEdgeData>[] = apiNodes
-    .filter(n => n.parent_id)
-    .map(n => ({
-      id: `e-${n.parent_id}-${n.id}`,
-      source: n.parent_id!,
-      target: n.id,
-      type: 'conversationEdge',
-      data: {
-        isInActivePath: activePathIds.has(n.parent_id!) && activePathIds.has(n.id),
-      },
-    }))
+  const rfEdges: RFEdge<ConversationEdgeData>[] = pairs
+    .filter(p => p.userNode.parent_id && asstToPair.has(p.userNode.parent_id))
+    .map(p => {
+      const parentPair = asstToPair.get(p.userNode.parent_id!)!
+      const edgeActive = isPairActive(parentPair) && isPairActive(p)
+      return {
+        id: `e-${parentPair.userNode.id}-${p.userNode.id}`,
+        source: parentPair.userNode.id,
+        target: p.userNode.id,
+        type: 'conversationEdge',
+        data: { isInActivePath: edgeActive },
+      }
+    })
 
   return { rfNodes, rfEdges }
 }
@@ -87,28 +122,36 @@ function TreeViewInner() {
     [currentPath]
   )
 
+  const pairs = useMemo(() => buildPairs(treeNodes), [treeNodes])
+
   const { rfNodes: initialNodes, rfEdges: initialEdges } = useMemo(
-    () => layoutNodes(treeNodes, activePathIds, activeNodeId),
-    [treeNodes, activePathIds, activeNodeId]
+    () => layoutPairs(pairs, activePathIds, activeNodeId),
+    [pairs, activePathIds, activeNodeId]
   )
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges)
 
-  // Re-layout when tree data changes
   useEffect(() => {
-    const { rfNodes, rfEdges } = layoutNodes(treeNodes, activePathIds, activeNodeId)
+    const { rfNodes, rfEdges } = layoutPairs(pairs, activePathIds, activeNodeId)
     setNodes(rfNodes)
     setEdges(rfEdges)
-  }, [treeNodes, activePathIds, activeNodeId])
+  }, [pairs, activePathIds, activeNodeId])
 
-  // Auto-center on active node when tree view opens
+  // Auto-center on active pair when tree view opens
   useEffect(() => {
     if (!activeNodeId || nodes.length === 0) return
-    const activeNode = nodes.find(n => n.id === activeNodeId)
-    if (activeNode) {
-      const cx = activeNode.position.x + NODE_WIDTH / 2
-      const cy = activeNode.position.y + NODE_HEIGHT / 2
+
+    // Find the RF node (pair) that contains the active node
+    const activePair = pairs.find(
+      p => p.userNode.id === activeNodeId || p.assistantNode?.id === activeNodeId
+    )
+    const rfNodeId = activePair?.userNode.id
+    const rfNode = rfNodeId ? nodes.find(n => n.id === rfNodeId) : null
+
+    if (rfNode) {
+      const cx = rfNode.position.x + NODE_WIDTH / 2
+      const cy = rfNode.position.y + NODE_HEIGHT / 2
       setTimeout(() => setCenter(cx, cy, { zoom: 1, duration: 600 }), 100)
     } else {
       setTimeout(() => fitView({ duration: 500, padding: 0.2 }), 100)
@@ -117,10 +160,16 @@ function TreeViewInner() {
 
   const handleNodeClick = useCallback(
     (_: React.MouseEvent, node: RFNode) => {
-      setActiveNode(node.id)
-      setActiveView('chat')
+      // node.id is the user node id of the pair — navigate to the assistant node
+      // so chat view shows the full exchange
+      const pair = pairs.find(p => p.userNode.id === node.id)
+      const targetId = pair?.assistantNode?.id ?? pair?.userNode.id
+      if (targetId) {
+        setActiveNode(targetId)
+        setActiveView('chat')
+      }
     },
-    [setActiveNode, setActiveView]
+    [pairs, setActiveNode, setActiveView]
   )
 
   return (
@@ -150,13 +199,10 @@ function TreeViewInner() {
           size={1}
           color="#1e2d29"
         />
-        <Controls
-          showInteractive={false}
-          position="bottom-right"
-        />
+        <Controls showInteractive={false} position="bottom-right" />
         <MiniMap
           nodeColor={(n) => {
-            const d = n.data as ConversationNodeData
+            const d = n.data as PairNodeData
             if (d.isActive) return '#7fb5a0'
             if (d.isInActivePath) return '#4d8c74'
             return '#2a3d38'
@@ -181,4 +227,3 @@ export function TreeView() {
     </div>
   )
 }
-

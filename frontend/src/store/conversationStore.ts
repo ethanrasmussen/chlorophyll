@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { api, Conversation, Node, ModelsResponse, streamGenerate } from '@/lib/api'
+import { useUIStore } from '@/store/uiStore'
 
 interface ConversationStore {
   // Data
@@ -33,6 +34,8 @@ interface ConversationStore {
   regenerate: (assistantNodeId: string) => Promise<void>
   stopGeneration: () => Promise<void>
   editAndResend: (userNodeId: string, newContent: string) => Promise<void>
+
+  sendMultiBranch: (preamble: string, branches: string[]) => Promise<void>
 
   deleteConversation: (id: string) => Promise<void>
   renameConversation: (id: string, title: string) => Promise<void>
@@ -229,6 +232,99 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     const updated = await api.conversations.update(id, { title } as any)
     set(s => ({
       conversations: s.conversations.map(c => c.id === id ? updated : c),
+    }))
+  },
+
+  sendMultiBranch: async (preamble, branches) => {
+    const { activeConversationId, currentPath, branchFromNodeId, selectedModel } = get()
+    if (!activeConversationId || branches.length === 0) return
+
+    const parentId = branchFromNodeId || currentPath[currentPath.length - 1]?.id || null
+
+    // Switch to tree view immediately so user can watch branches stream in
+    useUIStore.getState().setActiveView('tree')
+    set({ branchFromNodeId: null })
+
+    // Create all user nodes first, in parallel
+    const userNodes = await Promise.all(
+      branches.map(branchContent => {
+        const message = preamble ? `${preamble}\n${branchContent}` : branchContent
+        return api.nodes.create(activeConversationId, {
+          parent_id: parentId ?? undefined,
+          role: 'user',
+          content: message,
+        })
+      })
+    )
+
+    // Add user nodes + streaming placeholders to treeNodes
+    const placeholders: Node[] = userNodes.map((un, idx) => ({
+      id: `__mb_${idx}_${un.id}__`,
+      conversation_id: activeConversationId,
+      parent_id: un.id,
+      role: 'assistant' as const,
+      content: '',
+      model_id: selectedModel,
+      created_at: new Date().toISOString(),
+      depth: un.depth + 1,
+      is_incomplete: true,
+    }))
+
+    set(s => ({
+      treeNodes: [...s.treeNodes, ...userNodes, ...placeholders],
+    }))
+
+    // Stream all branches in parallel
+    await Promise.all(
+      userNodes.map(async (userNode, idx) => {
+        const placeholderId = placeholders[idx].id
+        try {
+          for await (const event of streamGenerate(
+            activeConversationId, userNode.id, selectedModel
+          )) {
+            if (event.type === 'token' && event.token) {
+              set(s => ({
+                treeNodes: s.treeNodes.map(n =>
+                  n.id === placeholderId
+                    ? { ...n, content: n.content + event.token! }
+                    : n
+                ),
+              }))
+            } else if (event.type === 'done' && event.node_id) {
+              const finalNode: Node = {
+                id: event.node_id,
+                conversation_id: activeConversationId,
+                parent_id: userNode.id,
+                role: 'assistant',
+                content: event.content ?? '',
+                model_id: selectedModel,
+                created_at: new Date().toISOString(),
+                depth: userNode.depth + 1,
+                is_incomplete: false,
+              }
+              set(s => ({
+                treeNodes: s.treeNodes.map(n =>
+                  n.id === placeholderId ? finalNode : n
+                ),
+              }))
+            }
+          }
+        } catch {
+          // Mark placeholder as failed but keep partial content
+          set(s => ({
+            treeNodes: s.treeNodes.map(n =>
+              n.id === placeholderId ? { ...n, is_incomplete: true } : n
+            ),
+          }))
+        }
+      })
+    )
+
+    // Final sync with server
+    await get().refreshTreeNodes()
+    const updatedConv = await api.conversations.get(activeConversationId)
+    set(s => ({
+      conversations: s.conversations.map(c => c.id === activeConversationId ? updatedConv : c),
     }))
   },
 

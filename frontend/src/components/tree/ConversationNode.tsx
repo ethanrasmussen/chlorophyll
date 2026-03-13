@@ -1,37 +1,43 @@
 'use client'
 import { memo } from 'react'
 import { Handle, Position, NodeProps } from 'reactflow'
-import { User, Sparkles, AlertTriangle } from 'lucide-react'
+import { User, Sparkles, AlertTriangle, Loader2 } from 'lucide-react'
 import { cn, truncate } from '@/lib/utils'
 
-export interface ConversationNodeData {
-  role: 'user' | 'assistant'
-  content: string
-  model_id: string | null
-  is_incomplete: boolean
+export interface PairNodeData {
+  userContent: string
+  assistantContent: string | null   // null = awaiting response
+  assistantModel: string | null
+  assistantIncomplete: boolean
   isInActivePath: boolean
   isActive: boolean
 }
 
-export const ConversationNode = memo(function ConversationNode({
-  data,
-}: NodeProps<ConversationNodeData>) {
-  const { role, content, model_id, is_incomplete, isInActivePath, isActive } = data
+export const PairNode = memo(function PairNode({ data }: NodeProps<PairNodeData>) {
+  const {
+    userContent,
+    assistantContent,
+    assistantModel,
+    assistantIncomplete,
+    isInActivePath,
+    isActive,
+  } = data
 
-  const preview = truncate(content || '…', 42)
+  const isPending = assistantContent === null
+  const isStreaming = assistantContent === ''
 
   return (
     <div
       className={cn(
-        'px-3 py-2 rounded-xl border transition-all cursor-pointer select-none',
+        'rounded-xl border transition-all cursor-pointer select-none',
         'bg-bg-surface text-text-secondary',
-        'min-w-[160px] max-w-[200px]',
+        'w-[220px]',
         isActive
-          ? 'border-accent-primary shadow-glow bg-bg-elevated text-text-primary'
+          ? 'border-accent-primary shadow-glow bg-bg-elevated'
           : isInActivePath
-          ? 'border-accent-secondary/60 bg-bg-elevated text-text-primary'
-          : 'border-border-subtle hover:border-accent-primary/40 hover:bg-bg-elevated hover:text-text-primary',
-        is_incomplete && 'border-warning/40'
+          ? 'border-accent-secondary/60 bg-bg-elevated'
+          : 'border-border-subtle hover:border-accent-primary/40 hover:bg-bg-elevated',
+        assistantIncomplete && !isPending && 'border-warning/40'
       )}
     >
       <Handle
@@ -40,25 +46,44 @@ export const ConversationNode = memo(function ConversationNode({
         className="!bg-border-subtle !border-border-subtle !w-2 !h-2"
       />
 
-      <div className="flex items-start gap-2">
-        <div className={cn(
-          'flex-shrink-0 mt-0.5 w-4 h-4 rounded-full flex items-center justify-center',
-          role === 'user'
-            ? 'bg-accent-secondary/20 text-accent-glow'
-            : 'bg-accent-primary/10 text-accent-primary'
-        )}>
-          {role === 'user' ? <User size={9} /> : <Sparkles size={9} />}
+      {/* User row */}
+      <div className="flex items-start gap-2 px-3 pt-2.5 pb-2">
+        <div className="flex-shrink-0 mt-0.5 w-4 h-4 rounded-full flex items-center justify-center bg-accent-secondary/20 text-accent-glow">
+          <User size={9} />
+        </div>
+        <span className="text-[11px] leading-relaxed text-text-primary break-words">
+          {truncate(userContent || '…', 48)}
+        </span>
+      </div>
+
+      {/* Divider */}
+      <div className="mx-3 border-t border-border-subtle/60" />
+
+      {/* Assistant row */}
+      <div className="flex items-start gap-2 px-3 pt-2 pb-2.5">
+        <div className="flex-shrink-0 mt-0.5 w-4 h-4 rounded-full flex items-center justify-center bg-accent-primary/10 text-accent-primary">
+          <Sparkles size={9} />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-[11px] leading-relaxed break-words">
-            {preview}
-          </div>
-          {role === 'assistant' && model_id && (
+          {isPending || isStreaming ? (
+            <div className="flex items-center gap-1.5 text-text-muted">
+              <Loader2 size={9} className="animate-spin" />
+              <span className="text-[10px]">{isStreaming ? 'Responding…' : 'Pending…'}</span>
+            </div>
+          ) : (
+            <span className={cn(
+              'text-[11px] leading-relaxed break-words',
+              isActive || isInActivePath ? 'text-text-secondary' : 'text-text-muted'
+            )}>
+              {truncate(assistantContent!, 52)}
+            </span>
+          )}
+          {assistantModel && !isPending && (
             <div className="text-[9px] text-text-muted mt-0.5 font-mono truncate">
-              {model_id}
+              {assistantModel}
             </div>
           )}
-          {is_incomplete && (
+          {assistantIncomplete && !isPending && (
             <div className="flex items-center gap-0.5 text-[9px] text-warning mt-0.5">
               <AlertTriangle size={8} />
               incomplete

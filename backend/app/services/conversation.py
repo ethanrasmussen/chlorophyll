@@ -67,6 +67,10 @@ async def delete_conversation(db: AsyncSession, conv_id: uuid.UUID) -> bool:
     conv = await get_conversation(db, conv_id)
     if not conv:
         return False
+    # Null out the FK reference first so cascade-deleting nodes doesn't
+    # violate the fk_conv_last_node constraint.
+    conv.last_opened_node_id = None
+    await db.flush()
     await db.delete(conv)
     await db.flush()
     return True

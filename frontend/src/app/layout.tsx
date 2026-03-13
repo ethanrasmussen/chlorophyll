@@ -3,7 +3,7 @@ import './globals.css'
 
 export const metadata: Metadata = {
   title: 'Chlorophyll',
-  description: 'Explore every direction. Lose nothing.',
+  description: 'Chat interface for easy multi-branch idea exploration.',
 }
 
 export default function RootLayout({

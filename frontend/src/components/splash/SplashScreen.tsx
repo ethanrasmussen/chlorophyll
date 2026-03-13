@@ -60,7 +60,7 @@ export function SplashScreen() {
           </div>
           <div className="text-center">
             <h1 className="text-4xl font-bold text-text-primary tracking-tight mb-2">Chlorophyll</h1>
-            <p className="text-text-secondary text-base">Explore every direction. Lose nothing.</p>
+            <p className="text-text-secondary text-base">Chat interface for easy multi-branch idea exploration.</p>
           </div>
         </div>
 

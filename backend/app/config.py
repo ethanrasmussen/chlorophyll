@@ -5,11 +5,24 @@ import os
 
 
 class ProviderConfig:
-    def __init__(self, name: str, base_url: str, api_key: str, models: List[str]):
+    def __init__(
+        self,
+        name: str,
+        base_url: str,
+        api_key: str,
+        models: List[str],
+        api_key_header: Optional[str] = None,
+        provider_type: str = "openai",
+    ):
         self.name = name
         self.base_url = base_url
         self.api_key = api_key
         self.models = models
+        # If set, the API key is sent in this header instead of Authorization: Bearer.
+        # e.g. "X-API-Key" for Apigee-style gateways.
+        self.api_key_header = api_key_header
+        # "openai" (default) or "anthropic" — determines which SDK/format is used.
+        self.provider_type = provider_type
 
 
 class Settings(BaseSettings):
@@ -30,11 +43,15 @@ class Settings(BaseSettings):
             api_key = os.environ.get(f"LLM_PROVIDER_{i}_API_KEY", "")
             models_str = os.environ.get(f"LLM_PROVIDER_{i}_MODELS", "")
             models = [m.strip() for m in models_str.split(",") if m.strip()]
+            api_key_header = os.environ.get(f"LLM_PROVIDER_{i}_API_KEY_HEADER", None)
+            provider_type = os.environ.get(f"LLM_PROVIDER_{i}_TYPE", "openai").lower()
             providers.append(ProviderConfig(
                 name=name,
                 base_url=base_url,
                 api_key=api_key,
                 models=models,
+                api_key_header=api_key_header,
+                provider_type=provider_type,
             ))
             i += 1
         return providers

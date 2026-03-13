@@ -1,22 +1,25 @@
 """
-LLM service using the Strands agents library with OpenAI-compatible model support.
+LLM service supporting OpenAI-compatible and native Anthropic providers.
 
-Each generation request creates an OpenAI-compatible client via strands-agents,
-passing the full reconstructed message history as context. Responses are yielded
-as an async generator of string tokens for SSE streaming.
+Provider type is controlled by LLM_PROVIDER_N_TYPE in .env:
+  - "openai"    (default) — uses AsyncOpenAI client, hits /chat/completions
+  - "anthropic" — uses AsyncAnthropic client, hits /messages
+
+Custom auth headers (e.g. X-API-Key for Apigee gateways) are supported via
+LLM_PROVIDER_N_API_KEY_HEADER.
 """
 import asyncio
-import json
 import logging
 from typing import AsyncGenerator, List, Dict, Optional
 
 from openai import AsyncOpenAI
+from anthropic import AsyncAnthropic
 
 from app.config import settings, ProviderConfig
 
 logger = logging.getLogger(__name__)
 
-# Active stream cancellation tokens: node_id -> asyncio.Event
+# Per-node cancellation events
 _cancel_events: Dict[str, asyncio.Event] = {}
 
 
@@ -41,20 +44,11 @@ async def stream_response(
     system_prompt: Optional[str],
     node_id: str,
 ) -> AsyncGenerator[str, None]:
-    """
-    Stream an LLM response using the configured provider for model_id.
-
-    Uses the Strands-configured OpenAI-compatible endpoint. Falls back gracefully
-    on stream failures with one automatic retry.
-
-    Yields string tokens as they arrive.
-    """
     provider = settings.get_provider_for_model(model_id)
     if not provider:
         raise ValueError(f"No provider configured for model '{model_id}'")
 
     cancel_event = register_stream(node_id)
-
     try:
         async for token in _do_stream(provider, model_id, messages, system_prompt, cancel_event):
             yield token
@@ -70,48 +64,98 @@ async def _do_stream(
     cancel_event: asyncio.Event,
     attempt: int = 1,
 ) -> AsyncGenerator[str, None]:
-    """
-    Internal streaming logic. Retries once on failure (per PRD §6.11).
-    """
-    client = AsyncOpenAI(
-        base_url=provider.base_url or None,
-        api_key=provider.api_key or "none",
-    )
+    try:
+        if provider.provider_type == "anthropic":
+            async for token in _stream_anthropic(provider, model_id, messages, system_prompt, cancel_event):
+                yield token
+        else:
+            async for token in _stream_openai(provider, model_id, messages, system_prompt, cancel_event):
+                yield token
+    except Exception as exc:
+        if attempt == 1:
+            logger.warning("Stream attempt 1 failed for %s: %s — retrying", model_id, exc)
+            async for token in _do_stream(provider, model_id, messages, system_prompt, cancel_event, attempt=2):
+                yield token
+        else:
+            logger.error("Stream attempt 2 failed for %s: %s", model_id, exc)
+            raise
 
-    # Build the message list for the API call
+
+async def _stream_openai(
+    provider: ProviderConfig,
+    model_id: str,
+    messages: List[Dict[str, str]],
+    system_prompt: Optional[str],
+    cancel_event: asyncio.Event,
+) -> AsyncGenerator[str, None]:
+    if provider.api_key_header and provider.api_key_header.lower() != "authorization":
+        client = AsyncOpenAI(
+            base_url=provider.base_url or None,
+            api_key="none",
+            default_headers={provider.api_key_header: provider.api_key or ""},
+        )
+    else:
+        client = AsyncOpenAI(
+            base_url=provider.base_url or None,
+            api_key=provider.api_key or "none",
+        )
+
     api_messages = []
     if system_prompt:
         api_messages.append({"role": "system", "content": system_prompt})
     api_messages.extend(messages)
 
-    try:
-        stream = await client.chat.completions.create(
-            model=model_id,
-            messages=api_messages,
-            stream=True,
-        )
+    stream = await client.chat.completions.create(
+        model=model_id,
+        messages=api_messages,
+        stream=True,
+    )
 
-        async for chunk in stream:
+    async for chunk in stream:
+        if cancel_event.is_set():
+            await stream.close()
+            return
+        delta = chunk.choices[0].delta if chunk.choices else None
+        if delta and delta.content:
+            yield delta.content
+
+
+async def _stream_anthropic(
+    provider: ProviderConfig,
+    model_id: str,
+    messages: List[Dict[str, str]],
+    system_prompt: Optional[str],
+    cancel_event: asyncio.Event,
+) -> AsyncGenerator[str, None]:
+    # Build extra headers — Anthropic SDK sends x-api-key by default,
+    # but enterprise gateways may need a different header name.
+    extra_headers: Dict[str, str] = {}
+    if provider.api_key_header and provider.api_key_header.lower() not in ("x-api-key", "authorization"):
+        extra_headers[provider.api_key_header] = provider.api_key or ""
+
+    client = AsyncAnthropic(
+        base_url=provider.base_url or None,
+        api_key=provider.api_key or "none",
+        default_headers=extra_headers if extra_headers else None,
+    )
+
+    # Anthropic separates system prompt from the messages array
+    anthropic_messages = [
+        {"role": m["role"], "content": m["content"]}
+        for m in messages
+        if m["role"] in ("user", "assistant")
+    ]
+
+    kwargs: Dict = dict(
+        model=model_id,
+        max_tokens=8096,
+        messages=anthropic_messages,
+    )
+    if system_prompt:
+        kwargs["system"] = system_prompt
+
+    async with client.messages.stream(**kwargs) as stream:
+        async for text in stream.text_stream:
             if cancel_event.is_set():
-                await stream.close()
-                return
-
-            delta = chunk.choices[0].delta if chunk.choices else None
-            if delta and delta.content:
-                yield delta.content
-
-    except Exception as exc:
-        if attempt == 1:
-            logger.warning(
-                "Stream failed on attempt 1 for model %s: %s. Retrying...",
-                model_id, exc
-            )
-            async for token in _do_stream(
-                provider, model_id, messages, system_prompt, cancel_event, attempt=2
-            ):
-                yield token
-        else:
-            logger.error(
-                "Stream failed on attempt 2 for model %s: %s", model_id, exc
-            )
-            raise
+                break
+            yield text

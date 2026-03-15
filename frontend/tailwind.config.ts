@@ -10,11 +10,11 @@ const config: Config = {
     extend: {
       colors: {
         // Base backgrounds
-        'bg-base': '#1a2622',
-        'bg-surface': '#21302b',
-        'bg-elevated': '#2a3e38',
+        'bg-base': '#161f1c',
+        'bg-surface': '#1c2925',
+        'bg-elevated': '#253830',
         // Borders
-        'border-subtle': '#3a5550',
+        'border-subtle': '#334c47',
         // Accent / brand
         'accent-primary': '#7fb5a0',
         'accent-secondary': '#4d8c74',
@@ -22,10 +22,10 @@ const config: Config = {
         // Text
         'text-primary': '#dce8e3',
         'text-secondary': '#7fa898',
-        'text-muted': '#5a7d74',
+        'text-muted': '#557068',
         // Message bubbles
-        'user-bubble': '#284840',
-        'assistant-card': '#23332e',
+        'user-bubble': '#234239',
+        'assistant-card': '#1f2e29',
         // Semantic
         danger: '#c97070',
         warning: '#c9a870',

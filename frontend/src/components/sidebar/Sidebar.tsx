@@ -52,7 +52,11 @@ export function Sidebar() {
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-4 border-b border-border-subtle flex-shrink-0">
-          <div className="flex items-center gap-2">
+          <button
+            onClick={handleNewChat}
+            className="flex items-center gap-2 hover:opacity-80 transition-opacity"
+            title="New chat"
+          >
             {/* Vine logo */}
             <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M4 18 C4 18 4 10 11 10 C11 10 11 4 18 4" stroke="#7fb5a0" strokeWidth="2" strokeLinecap="round" fill="none"/>
@@ -63,7 +67,7 @@ export function Sidebar() {
               <circle cx="18" cy="9" r="1.5" fill="#7fb5a0"/>
             </svg>
             <span className="font-semibold text-text-primary text-sm tracking-tight">Chlorophyll</span>
-          </div>
+          </button>
           <button
             onClick={toggleSidebar}
             className="text-text-muted hover:text-text-secondary transition-colors p-1 rounded"

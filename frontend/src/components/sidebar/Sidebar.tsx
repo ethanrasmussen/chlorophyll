@@ -12,7 +12,7 @@ import { api, SearchResult } from '@/lib/api'
 
 export function Sidebar() {
   const router = useRouter()
-  const { conversations, activeConversationId, deleteConversation, loadConversations } = useConversationStore()
+  const { conversations, activeConversationId, deleteConversation, loadConversations, setActiveConversation } = useConversationStore()
   const { sidebarOpen, toggleSidebar, settingsPanelOpen, setSettingsPanelOpen, deleteModalConvId, setDeleteModalConvId } = useUIStore()
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -35,6 +35,7 @@ export function Sidebar() {
   }, [searchQuery])
 
   const handleNewChat = () => {
+    setActiveConversation(null)
     router.push('/')
   }
 

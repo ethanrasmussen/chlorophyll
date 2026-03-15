@@ -30,7 +30,24 @@ class Settings(BaseSettings):
     DEFAULT_MODEL: str = "gpt-4o"
     MAX_NODES_PER_CONVERSATION: int = 1000
 
+    # Optional image generation provider (e.g. OpenAI DALL-E)
+    IMAGE_PROVIDER_BASE_URL: Optional[str] = None
+    IMAGE_PROVIDER_API_KEY: Optional[str] = None
+    IMAGE_PROVIDER_MODEL: str = "dall-e-3"
+
+    # Set to false to disable LLM tool calling (use if your gateway doesn't support it)
+    TOOLS_ENABLED: bool = True
+
     model_config = {"env_file": ".env", "extra": "allow"}
+
+    def get_image_config(self) -> Optional[dict]:
+        if self.IMAGE_PROVIDER_BASE_URL and self.IMAGE_PROVIDER_API_KEY:
+            return {
+                "base_url": self.IMAGE_PROVIDER_BASE_URL,
+                "api_key": self.IMAGE_PROVIDER_API_KEY,
+                "model": self.IMAGE_PROVIDER_MODEL,
+            }
+        return None
 
     def get_providers(self) -> List[ProviderConfig]:
         providers = []

@@ -126,11 +126,17 @@ export const api = {
 // ── SSE streaming ─────────────────────────────────────────────────────────────
 
 export interface StreamEvent {
-  type: 'token' | 'done' | 'error'
+  type: 'token' | 'done' | 'error' | 'tool_call' | 'tool_result'
+  // token events
   token?: string
   node_id?: string
   content?: string
   error?: string
+  // tool events
+  tool?: string
+  label?: string
+  id?: string
+  summary?: string
 }
 
 export async function* streamGenerate(
@@ -139,11 +145,16 @@ export async function* streamGenerate(
   modelId: string,
   systemPromptOverride?: string,
   signal?: AbortSignal,
+  researchMode: boolean = false,
 ): AsyncGenerator<StreamEvent> {
   const res = await fetch(`${BASE}/conversations/${convId}/nodes/${nodeId}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model_id: modelId, system_prompt_override: systemPromptOverride }),
+    body: JSON.stringify({
+      model_id: modelId,
+      system_prompt_override: systemPromptOverride,
+      research_mode: researchMode,
+    }),
     signal,
   })
 

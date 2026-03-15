@@ -6,10 +6,10 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import {
   GitBranch, Pencil, RefreshCw, Copy, Check, User, Sparkles,
-  AlertTriangle,
+  AlertTriangle, Loader2, Search, Globe, ImageIcon, FlaskConical,
 } from 'lucide-react'
 import { cn, relativeTime, formatAbsoluteTime } from '@/lib/utils'
-import { useConversationStore } from '@/store/conversationStore'
+import { useConversationStore, ToolEvent } from '@/store/conversationStore'
 import { BranchNavigator } from './BranchNavigator'
 import type { Node } from '@/lib/api'
 
@@ -21,7 +21,7 @@ interface MessageBubbleProps {
 }
 
 export function MessageBubble({ node, isLast, isStreaming, streamingContent }: MessageBubbleProps) {
-  const { treeNodes, currentPath, setBranchFrom, regenerate, editAndResend, isGenerating } = useConversationStore()
+  const { treeNodes, currentPath, setBranchFrom, regenerate, editAndResend, isGenerating, streamingToolEvents } = useConversationStore()
   const [hovering, setHovering] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editContent, setEditContent] = useState(node.content)
@@ -120,6 +120,15 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
             </span>
           )}
         </div>
+
+        {/* Tool use events (shown while streaming) */}
+        {isStreaming && streamingToolEvents.length > 0 && (
+          <div className="flex flex-col gap-1 mb-3">
+            {streamingToolEvents.map(evt => (
+              <ToolEventBadge key={evt.id} event={evt} />
+            ))}
+          </div>
+        )}
 
         {/* Content */}
         {editing ? (
@@ -318,6 +327,36 @@ function TypingIndicator() {
       <div className="w-1.5 h-1.5 rounded-full bg-accent-primary typing-dot" />
       <div className="w-1.5 h-1.5 rounded-full bg-accent-primary typing-dot" />
       <div className="w-1.5 h-1.5 rounded-full bg-accent-primary typing-dot" />
+    </div>
+  )
+}
+
+const TOOL_ICONS: Record<string, React.ReactNode> = {
+  web_search:    <Search size={10} />,
+  fetch_url:     <Globe size={10} />,
+  generate_image:<ImageIcon size={10} />,
+  deep_research: <FlaskConical size={10} />,
+}
+
+function ToolEventBadge({ event }: { event: ToolEvent }) {
+  const icon = TOOL_ICONS[event.tool] ?? <Sparkles size={10} />
+  const isDone = event.status === 'done'
+
+  return (
+    <div className={cn(
+      'flex items-center gap-2 text-xs px-2.5 py-1.5 rounded-lg border transition-all',
+      isDone
+        ? 'bg-bg-elevated border-border-subtle text-text-muted'
+        : 'bg-accent-secondary/10 border-accent-secondary/20 text-accent-glow'
+    )}>
+      <span className="flex-shrink-0 opacity-70">{icon}</span>
+      <span className="flex-1 truncate">
+        {isDone ? (event.summary ?? event.label) : event.label}
+      </span>
+      {isDone
+        ? <Check size={9} className="flex-shrink-0 text-accent-secondary" />
+        : <Loader2 size={9} className="flex-shrink-0 animate-spin" />
+      }
     </div>
   )
 }

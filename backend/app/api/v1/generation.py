@@ -27,7 +27,6 @@ async def generate_response(
     data: GenerateRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    # Validate conversation and node
     conv = await conv_svc.get_conversation(db, conv_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -38,7 +37,6 @@ async def generate_response(
     if user_node.role != "user":
         raise HTTPException(status_code=422, detail="Can only generate responses for user nodes")
 
-    # Validate model
     provider = settings.get_provider_for_model(data.model_id)
     if not provider:
         raise HTTPException(
@@ -46,16 +44,13 @@ async def generate_response(
             detail=f"No provider configured for model '{data.model_id}'",
         )
 
-    # Get message history up to and including the user node
     path = await conv_svc.get_node_path(db, node_id)
     messages = [{"role": n.role.value, "content": n.content} for n in path]
 
-    # Resolve system prompt
     system_prompt = data.system_prompt_override
     if system_prompt is None:
         system_prompt = await conv_svc.get_effective_system_prompt(db, conv)
 
-    # Create assistant node placeholder
     assistant_node = await conv_svc.create_assistant_node(
         db, conv_id, node_id, data.model_id
     )
@@ -65,13 +60,30 @@ async def generate_response(
         full_content = ""
         failed = False
         try:
-            async for token in llm_svc.stream_response(
-                data.model_id, messages, system_prompt, str(assistant_node.id)
+            async for event_type, event_data in llm_svc.stream_response(
+                data.model_id,
+                messages,
+                system_prompt,
+                str(assistant_node.id),
+                research_mode=data.research_mode,
             ):
-                full_content += token
-                yield f"event: token\ndata: {json.dumps({'token': token, 'node_id': str(assistant_node.id)})}\n\n"
+                nid = str(assistant_node.id)
 
-            # Save completed content
+                if event_type == "token":
+                    token = event_data.get("token", "")
+                    full_content += token
+                    yield f"event: token\ndata: {json.dumps({'token': token, 'node_id': nid})}\n\n"
+
+                elif event_type == "tool_call":
+                    yield f"event: tool_call\ndata: {json.dumps({**event_data, 'node_id': nid})}\n\n"
+
+                elif event_type == "tool_result":
+                    yield f"event: tool_result\ndata: {json.dumps({**event_data, 'node_id': nid})}\n\n"
+
+                elif event_type == "error":
+                    raise Exception(event_data.get("error", "Unknown error"))
+
+            # Persist completed content
             async with db.begin_nested():
                 await conv_svc.update_node_content(
                     db, assistant_node.id, full_content, is_incomplete=False
@@ -79,7 +91,7 @@ async def generate_response(
                 from app.schemas.schemas import ConversationUpdate
                 await conv_svc.update_conversation(
                     db, conv_id,
-                    ConversationUpdate(last_opened_node_id=assistant_node.id)
+                    ConversationUpdate(last_opened_node_id=assistant_node.id),
                 )
             await db.commit()
 
@@ -111,17 +123,10 @@ async def generate_response(
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
 @router.delete("/generate", status_code=204)
-async def cancel_generation(
-    conv_id: uuid.UUID,
-    node_id: uuid.UUID,
-):
-    """Cancel an in-progress generation for a node."""
+async def cancel_generation(conv_id: uuid.UUID, node_id: uuid.UUID):
     llm_svc.cancel_stream(str(node_id))

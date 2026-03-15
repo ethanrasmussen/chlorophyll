@@ -2,21 +2,30 @@ import { create } from 'zustand'
 import { api, Conversation, Node, ModelsResponse, streamGenerate } from '@/lib/api'
 import { useUIStore } from '@/store/uiStore'
 
+export interface ToolEvent {
+  id: string
+  tool: string
+  label: string
+  status: 'running' | 'done'
+  summary?: string
+}
+
 interface ConversationStore {
   // Data
   conversations: Conversation[]
   activeConversationId: string | null
   activeNodeId: string | null
-  treeNodes: Node[]          // all nodes in active conversation
-  currentPath: Node[]        // root → active node
+  treeNodes: Node[]
+  currentPath: Node[]
   models: ModelsResponse | null
   selectedModel: string
 
   // Generation state
   isGenerating: boolean
-  generatingNodeId: string | null  // the assistant node being streamed into
+  generatingNodeId: string | null
   streamingContent: string
-  branchFromNodeId: string | null  // assistant node we're branching from
+  streamingToolEvents: ToolEvent[]
+  branchFromNodeId: string | null
 
   // Abort
   abortController: AbortController | null
@@ -29,21 +38,21 @@ interface ConversationStore {
   setSelectedModel: (model: string) => void
   setBranchFrom: (nodeId: string | null) => void
 
-  createConversationAndSend: (content: string, systemPrompt?: string) => Promise<void>
-  sendMessage: (content: string) => Promise<void>
+  createConversationAndSend: (content: string, systemPrompt?: string, researchMode?: boolean) => Promise<void>
+  sendMessage: (content: string, researchMode?: boolean) => Promise<void>
   regenerate: (assistantNodeId: string) => Promise<void>
   stopGeneration: () => Promise<void>
   editAndResend: (userNodeId: string, newContent: string) => Promise<void>
 
-  sendMultiBranch: (preamble: string, branches: string[]) => Promise<void>
+  sendMultiBranch: (preamble: string, branches: string[], suffix?: string, researchMode?: boolean) => Promise<void>
 
   deleteConversation: (id: string) => Promise<void>
   renameConversation: (id: string, title: string) => Promise<void>
 
   refreshTreeNodes: () => Promise<void>
 
-  // Internal — not called from UI directly
-  _streamResponse: (convId: string, userNodeId: string) => Promise<void>
+  // Internal
+  _streamResponse: (convId: string, userNodeId: string, researchMode?: boolean) => Promise<void>
 }
 
 export const useConversationStore = create<ConversationStore>((set, get) => ({
@@ -57,6 +66,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
   isGenerating: false,
   generatingNodeId: null,
   streamingContent: '',
+  streamingToolEvents: [],
   branchFromNodeId: null,
   abortController: null,
 
@@ -89,18 +99,15 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       return
     }
     set({ activeConversationId: id })
-
     const [conv, nodes] = await Promise.all([
       api.conversations.get(id),
       api.nodes.list(id),
     ])
-
     const targetNodeId = conv.last_opened_node_id || nodes[0]?.id
     if (!targetNodeId) {
       set({ treeNodes: nodes, currentPath: [] })
       return
     }
-
     const path = await api.nodes.path(id, targetNodeId)
     set({ treeNodes: nodes, currentPath: path, activeNodeId: targetNodeId })
   },
@@ -110,8 +117,6 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     if (!activeConversationId) return
     const path = await api.nodes.path(activeConversationId, nodeId)
     set({ activeNodeId: nodeId, currentPath: path, branchFromNodeId: null })
-
-    // Update last_opened_node_id
     await api.conversations.update(activeConversationId, { last_opened_node_id: nodeId } as any)
   },
 
@@ -122,18 +127,12 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     set({ treeNodes: nodes })
   },
 
-  createConversationAndSend: async (content, systemPrompt) => {
+  createConversationAndSend: async (content, systemPrompt, researchMode = false) => {
     const conv = await api.conversations.create({ system_prompt: systemPrompt })
     set(s => ({ conversations: [conv, ...s.conversations] }))
     set({ activeConversationId: conv.id, treeNodes: [], currentPath: [] })
 
-    // Create user node (root — no parent)
-    const userNode = await api.nodes.create(conv.id, {
-      role: 'user',
-      content,
-    })
-
-    // Reload conversation (title auto-updated)
+    const userNode = await api.nodes.create(conv.id, { role: 'user', content })
     const updated = await api.conversations.get(conv.id)
     set(s => ({
       conversations: s.conversations.map(c => c.id === conv.id ? updated : c),
@@ -142,16 +141,14 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       activeNodeId: userNode.id,
     }))
 
-    await get()._streamResponse(conv.id, userNode.id)
+    await get()._streamResponse(conv.id, userNode.id, researchMode)
   },
 
-  sendMessage: async (content) => {
+  sendMessage: async (content, researchMode = false) => {
     const { activeConversationId, currentPath, branchFromNodeId } = get()
     if (!activeConversationId) return
 
-    // Determine parent: branchFromNodeId overrides currentPath tip
     const parentId = branchFromNodeId || currentPath[currentPath.length - 1]?.id || null
-
     const userNode = await api.nodes.create(activeConversationId, {
       parent_id: parentId ?? undefined,
       role: 'user',
@@ -169,17 +166,14 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       branchFromNodeId: null,
     }))
 
-    await get()._streamResponse(activeConversationId, userNode.id)
+    await get()._streamResponse(activeConversationId, userNode.id, researchMode)
   },
 
   regenerate: async (assistantNodeId) => {
-    const { activeConversationId, currentPath, treeNodes } = get()
+    const { activeConversationId, treeNodes } = get()
     if (!activeConversationId) return
-
-    // Find the parent user node of the assistant we're regenerating from
     const assistantNode = treeNodes.find(n => n.id === assistantNodeId)
     if (!assistantNode?.parent_id) return
-
     set({ branchFromNodeId: null })
     await get()._streamResponse(activeConversationId, assistantNode.parent_id)
   },
@@ -190,31 +184,25 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     if (activeConversationId && generatingNodeId) {
       await api.generation.cancel(activeConversationId, generatingNodeId).catch(() => {})
     }
-    set({ isGenerating: false, abortController: null })
+    set({ isGenerating: false, abortController: null, streamingToolEvents: [] })
   },
 
   editAndResend: async (userNodeId, newContent) => {
     const { activeConversationId, currentPath, treeNodes } = get()
     if (!activeConversationId) return
 
-    // Edit the user node content
     const updated = await api.nodes.edit(activeConversationId, userNodeId, newContent)
-
-    // Delete the existing assistant child (leaf)
     const assistantChild = treeNodes.find(n => n.parent_id === userNodeId && n.role === 'assistant')
-    if (assistantChild) {
-      await api.nodes.delete(activeConversationId, assistantChild.id)
-    }
+    if (assistantChild) await api.nodes.delete(activeConversationId, assistantChild.id)
 
-    // Update store
-    const newPath = currentPath.map(n => n.id === userNodeId ? updated : n).filter(n => n.id !== assistantChild?.id)
+    const newPath = currentPath
+      .map(n => n.id === userNodeId ? updated : n)
+      .filter(n => n.id !== assistantChild?.id)
     const newTreeNodes = treeNodes
       .map(n => n.id === userNodeId ? updated : n)
       .filter(n => n.id !== assistantChild?.id)
 
     set({ currentPath: newPath, treeNodes: newTreeNodes, activeNodeId: updated.id })
-
-    // Re-stream
     await get()._streamResponse(activeConversationId, userNodeId)
   },
 
@@ -230,25 +218,22 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
 
   renameConversation: async (id, title) => {
     const updated = await api.conversations.update(id, { title } as any)
-    set(s => ({
-      conversations: s.conversations.map(c => c.id === id ? updated : c),
-    }))
+    set(s => ({ conversations: s.conversations.map(c => c.id === id ? updated : c) }))
   },
 
-  sendMultiBranch: async (preamble, branches) => {
+  sendMultiBranch: async (preamble, branches, suffix = '', researchMode = false) => {
     const { activeConversationId, currentPath, branchFromNodeId, selectedModel } = get()
     if (!activeConversationId || branches.length === 0) return
 
     const parentId = branchFromNodeId || currentPath[currentPath.length - 1]?.id || null
 
-    // Switch to tree view immediately so user can watch branches stream in
     useUIStore.getState().setActiveView('tree')
     set({ branchFromNodeId: null })
 
-    // Create all user nodes first, in parallel
     const userNodes = await Promise.all(
       branches.map(branchContent => {
-        const message = preamble ? `${preamble}\n${branchContent}` : branchContent
+        const parts = [preamble, branchContent, suffix].filter(s => s.trim())
+        const message = parts.join(' ')
         return api.nodes.create(activeConversationId, {
           parent_id: parentId ?? undefined,
           role: 'user',
@@ -257,7 +242,6 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       })
     )
 
-    // Add user nodes + streaming placeholders to treeNodes
     const placeholders: Node[] = userNodes.map((un, idx) => ({
       id: `__mb_${idx}_${un.id}__`,
       conversation_id: activeConversationId,
@@ -270,24 +254,20 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       is_incomplete: true,
     }))
 
-    set(s => ({
-      treeNodes: [...s.treeNodes, ...userNodes, ...placeholders],
-    }))
+    set(s => ({ treeNodes: [...s.treeNodes, ...userNodes, ...placeholders] }))
 
-    // Stream all branches in parallel
     await Promise.all(
       userNodes.map(async (userNode, idx) => {
         const placeholderId = placeholders[idx].id
         try {
           for await (const event of streamGenerate(
-            activeConversationId, userNode.id, selectedModel
+            activeConversationId, userNode.id, selectedModel,
+            undefined, undefined, researchMode
           )) {
             if (event.type === 'token' && event.token) {
               set(s => ({
                 treeNodes: s.treeNodes.map(n =>
-                  n.id === placeholderId
-                    ? { ...n, content: n.content + event.token! }
-                    : n
+                  n.id === placeholderId ? { ...n, content: n.content + event.token! } : n
                 ),
               }))
             } else if (event.type === 'done' && event.node_id) {
@@ -303,14 +283,11 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
                 is_incomplete: false,
               }
               set(s => ({
-                treeNodes: s.treeNodes.map(n =>
-                  n.id === placeholderId ? finalNode : n
-                ),
+                treeNodes: s.treeNodes.map(n => n.id === placeholderId ? finalNode : n),
               }))
             }
           }
         } catch {
-          // Mark placeholder as failed but keep partial content
           set(s => ({
             treeNodes: s.treeNodes.map(n =>
               n.id === placeholderId ? { ...n, is_incomplete: true } : n
@@ -320,7 +297,6 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       })
     )
 
-    // Final sync with server
     await get().refreshTreeNodes()
     const updatedConv = await api.conversations.get(activeConversationId)
     set(s => ({
@@ -328,12 +304,10 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     }))
   },
 
-  // Internal: stream a response for a user node
-  _streamResponse: async (convId: string, userNodeId: string) => {
+  _streamResponse: async (convId, userNodeId, researchMode = false) => {
     const { selectedModel } = get()
     const controller = new AbortController()
 
-    // Placeholder assistant node in the path for immediate UI feedback
     const placeholder: Node = {
       id: '__streaming__',
       conversation_id: convId,
@@ -350,6 +324,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       isGenerating: true,
       generatingNodeId: null,
       streamingContent: '',
+      streamingToolEvents: [],
       abortController: controller,
       currentPath: [...s.currentPath, placeholder],
       treeNodes: [...s.treeNodes, placeholder],
@@ -360,19 +335,43 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
 
     try {
       for await (const event of streamGenerate(
-        convId, userNodeId, selectedModel, undefined, controller.signal
+        convId, userNodeId, selectedModel, undefined, controller.signal, researchMode
       )) {
-        if (event.type === 'token' && event.token) {
+        if (event.type === 'tool_call') {
+          set(s => ({
+            streamingToolEvents: [
+              ...s.streamingToolEvents,
+              {
+                id: event.id ?? Math.random().toString(36).slice(2),
+                tool: event.tool ?? '',
+                label: event.label ?? event.tool ?? '',
+                status: 'running',
+              },
+            ],
+          }))
+        } else if (event.type === 'tool_result') {
+          set(s => ({
+            streamingToolEvents: s.streamingToolEvents.map(te =>
+              te.id === event.id
+                ? { ...te, status: 'done', summary: event.summary }
+                : te
+            ),
+          }))
+        } else if (event.type === 'token' && event.token) {
           accumulated += event.token
           realNodeId = event.node_id ?? realNodeId
           set(s => ({
             generatingNodeId: event.node_id ?? s.generatingNodeId,
             streamingContent: accumulated,
             currentPath: s.currentPath.map(n =>
-              n.id === '__streaming__' ? { ...n, content: accumulated, id: event.node_id ?? n.id } : n
+              n.id === '__streaming__'
+                ? { ...n, content: accumulated, id: event.node_id ?? n.id }
+                : n
             ),
             treeNodes: s.treeNodes.map(n =>
-              n.id === '__streaming__' ? { ...n, content: accumulated, id: event.node_id ?? n.id } : n
+              n.id === '__streaming__'
+                ? { ...n, content: accumulated, id: event.node_id ?? n.id }
+                : n
             ),
           }))
         } else if (event.type === 'done') {
@@ -392,16 +391,16 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
             isGenerating: false,
             generatingNodeId: null,
             streamingContent: '',
+            streamingToolEvents: [],
             activeNodeId: finalId,
             currentPath: s.currentPath.map(n =>
-              (n.id === '__streaming__' || n.id === finalId) ? finalNode : n
+              n.id === '__streaming__' || n.id === finalId ? finalNode : n
             ),
             treeNodes: s.treeNodes.map(n =>
-              (n.id === '__streaming__' || n.id === finalId) ? finalNode : n
+              n.id === '__streaming__' || n.id === finalId ? finalNode : n
             ),
           }))
 
-          // Reload tree nodes and update conversation list
           await get().refreshTreeNodes()
           const updatedConv = await api.conversations.get(convId)
           set(s => ({
@@ -414,11 +413,11 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') {
-        // User cancelled — keep partial content
         if (realNodeId && accumulated) {
           const confirmedNodeId: string = realNodeId
           set(s => ({
             isGenerating: false,
+            streamingToolEvents: [],
             currentPath: s.currentPath.map(n =>
               n.id === '__streaming__' || n.id === confirmedNodeId
                 ? { ...n, id: confirmedNodeId, content: accumulated, is_incomplete: true }
@@ -431,17 +430,17 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
             ),
           }))
         } else {
-          // Remove placeholder
           set(s => ({
             isGenerating: false,
+            streamingToolEvents: [],
             currentPath: s.currentPath.filter(n => n.id !== '__streaming__'),
             treeNodes: s.treeNodes.filter(n => n.id !== '__streaming__'),
           }))
         }
       } else {
-        // Error — keep partial if any
         set(s => ({
           isGenerating: false,
+          streamingToolEvents: [],
           currentPath: s.currentPath.map(n =>
             n.id === '__streaming__'
               ? { ...n, content: accumulated || 'Generation failed.', is_incomplete: true }

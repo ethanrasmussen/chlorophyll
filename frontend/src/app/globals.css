@@ -11,6 +11,30 @@
 
 * {
   box-sizing: border-box;
+  /* Prevent the I-beam cursor and accidental text selection on non-editable UI */
+  user-select: none;
+  cursor: default;
+}
+
+/* Re-enable text interaction only where it makes sense */
+input, textarea, [contenteditable] {
+  user-select: text;
+  cursor: text;
+}
+
+.message-prose,
+.message-prose * {
+  user-select: text;
+  cursor: auto;
+}
+
+code, pre {
+  user-select: text;
+  cursor: auto;
+}
+
+button, a, [role="button"] {
+  cursor: pointer;
 }
 
 html,

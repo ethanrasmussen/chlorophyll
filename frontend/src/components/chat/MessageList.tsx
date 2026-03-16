@@ -4,16 +4,26 @@ import { useConversationStore } from '@/store/conversationStore'
 import { MessageBubble } from './MessageBubble'
 
 export function MessageList() {
-  const { currentPath, isGenerating, streamingContent, generatingNodeId, branchFromNodeId } = useConversationStore()
+  const { currentPath, treeNodes, isGenerating, streamingContent, generatingNodeId, branchFromNodeId } = useConversationStore()
   const bottomRef = useRef<HTMLDivElement>(null)
 
   // When branching from a mid-conversation node, only show messages up to
   // that node so the user sees the context they're branching from.
+  // Also: keep placeholder assistant nodes synced with their latest content
+  // from treeNodes (multi-branch streaming updates treeNodes, not currentPath).
   const displayPath = useMemo(() => {
-    if (!branchFromNodeId) return currentPath
-    const idx = currentPath.findIndex(n => n.id === branchFromNodeId)
-    return idx === -1 ? currentPath : currentPath.slice(0, idx + 1)
-  }, [currentPath, branchFromNodeId])
+    let path = currentPath
+    if (branchFromNodeId) {
+      const idx = path.findIndex(n => n.id === branchFromNodeId)
+      if (idx !== -1) path = path.slice(0, idx + 1)
+    }
+    // Sync placeholder content from treeNodes
+    return path.map(n => {
+      if (!n.id.startsWith('__')) return n
+      const live = treeNodes.find(t => t.id === n.id)
+      return live ?? n
+    })
+  }, [currentPath, branchFromNodeId, treeNodes])
 
   // Auto-scroll on new messages or streaming
   useEffect(() => {
@@ -33,14 +43,22 @@ export function MessageList() {
       <div className="max-w-3xl mx-auto flex flex-col gap-4">
         {displayPath.map((node, index) => {
           const isLast = index === displayPath.length - 1
-          const isStreamingNode = isLast && isGenerating && node.role === 'assistant'
+          // A node is "streaming" if it's the active single-branch stream OR
+          // it's a multi-branch placeholder (id starts with '__')
+          const isPlaceholder = node.id.startsWith('__')
+          const isStreamingNode =
+            node.role === 'assistant' && (
+              (isLast && isGenerating) || isPlaceholder
+            )
           return (
             <MessageBubble
               key={node.id}
               node={node}
               isLast={isLast}
               isStreaming={isStreamingNode}
-              streamingContent={isStreamingNode ? streamingContent : undefined}
+              streamingContent={
+                isLast && isGenerating ? streamingContent : undefined
+              }
             />
           )
         })}

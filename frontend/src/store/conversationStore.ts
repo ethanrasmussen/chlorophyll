@@ -45,6 +45,7 @@ interface ConversationStore {
   editAndResend: (userNodeId: string, newContent: string) => Promise<void>
 
   sendMultiBranch: (preamble: string, branches: string[], suffix?: string, researchMode?: boolean) => Promise<void>
+  navigateToStreamingBranch: (userNodeId: string, placeholderAssistantId: string) => Promise<void>
 
   deleteConversation: (id: string) => Promise<void>
   renameConversation: (id: string, title: string) => Promise<void>
@@ -219,6 +220,17 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
   renameConversation: async (id, title) => {
     const updated = await api.conversations.update(id, { title } as any)
     set(s => ({ conversations: s.conversations.map(c => c.id === id ? updated : c) }))
+  },
+
+  navigateToStreamingBranch: async (userNodeId, placeholderAssistantId) => {
+    const { activeConversationId, treeNodes } = get()
+    if (!activeConversationId) return
+    const path = await api.nodes.path(activeConversationId, userNodeId)
+    const placeholder = treeNodes.find(n => n.id === placeholderAssistantId)
+    set({
+      currentPath: placeholder ? [...path, placeholder] : path,
+      activeNodeId: userNodeId,
+    })
   },
 
   sendMultiBranch: async (preamble, branches, suffix = '', researchMode = false) => {

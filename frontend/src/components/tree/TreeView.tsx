@@ -113,7 +113,7 @@ function layoutPairs(
 }
 
 function TreeViewInner() {
-  const { treeNodes, currentPath, activeNodeId, setActiveNode } = useConversationStore()
+  const { treeNodes, currentPath, activeNodeId, setActiveNode, navigateToStreamingBranch } = useConversationStore()
   const { setActiveView } = useUIStore()
   const { fitView, setCenter } = useReactFlow()
 
@@ -160,16 +160,20 @@ function TreeViewInner() {
 
   const handleNodeClick = useCallback(
     (_: React.MouseEvent, node: RFNode) => {
-      // node.id is the user node id of the pair — navigate to the assistant node
-      // so chat view shows the full exchange
       const pair = pairs.find(p => p.userNode.id === node.id)
-      const targetId = pair?.assistantNode?.id ?? pair?.userNode.id
-      if (targetId) {
-        setActiveNode(targetId)
-        setActiveView('chat')
+      if (!pair) return
+      const assistantId = pair.assistantNode?.id
+      setActiveView('chat')
+      if (assistantId && assistantId.startsWith('__')) {
+        // Streaming placeholder — show live stream in chat view
+        navigateToStreamingBranch(pair.userNode.id, assistantId)
+      } else if (assistantId) {
+        setActiveNode(assistantId)
+      } else {
+        setActiveNode(pair.userNode.id)
       }
     },
-    [pairs, setActiveNode, setActiveView]
+    [pairs, setActiveNode, setActiveView, navigateToStreamingBranch]
   )
 
   return (

@@ -53,14 +53,15 @@ export default function ChatPage({ params }: ChatPageProps) {
   }, [convId, nodeId])
 
   // Keep the URL in sync with the active node so that after a stream completes
-  // (and activeNodeId becomes the assistant node ID) the address bar reflects
-  // the current position and refreshing works correctly.
+  // the address bar reflects the current position and refreshing works correctly.
+  // Guard: never navigate to placeholder streaming IDs (they start with '__').
   useEffect(() => {
     if (
       activeNodeId &&
       activeNodeId !== nodeId &&
       activeConversationId === convId &&
-      !isGenerating
+      !isGenerating &&
+      !activeNodeId.startsWith('__')
     ) {
       router.replace(`/chat/${convId}/${activeNodeId}`)
     }

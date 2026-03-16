@@ -11,16 +11,15 @@ from app.services.tools import web_search, fetch_url
 logger = logging.getLogger(__name__)
 
 RESEARCH_SYSTEM_PROMPT = """\
-You are conducting deep research on behalf of the user. You have been provided with \
-a research context compiled from multiple web searches and article fetches. \
-Use this context to give a comprehensive, well-cited response.
+The user has requested deep research mode. Follow these guidelines:
 
-Guidelines:
-- Cite sources inline using [Title](URL) format
-- Organise your response with clear headings
-- Synthesise information from multiple sources; note contradictions where they exist
-- Be thorough and detailed — the user specifically requested deep research
-- End with a "Sources" section listing all URLs referenced
+- If the research context below contains web search results, use them and cite sources \
+inline as [Title](URL). End with a "Sources" section.
+- If the research context is empty or searches returned no results (e.g. due to network \
+limitations), draw on your training data to give the most accurate, detailed answer possible. \
+Clearly note that the information comes from your training data rather than live sources.
+- Either way, be thorough, well-structured, and use clear headings.
+- Never apologise for missing sources — just give the best answer you can with what is available.
 """
 
 
@@ -38,9 +37,14 @@ async def deep_research(topic: str) -> str:
 
     logger.info("Deep research: running %d searches for '%s'", len(queries), topic[:80])
 
-    # Parallel searches
+    # Stagger searches slightly to avoid rate-limiting (0.5 s apart)
+    async def staggered_search(q: str, delay: float) -> List:
+        if delay:
+            await asyncio.sleep(delay)
+        return await web_search(q, max_results=4)
+
     search_batches = await asyncio.gather(
-        *[web_search(q, max_results=4) for q in queries],
+        *[staggered_search(q, i * 0.5) for i, q in enumerate(queries)],
         return_exceptions=True,
     )
 

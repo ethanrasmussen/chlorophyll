@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     # Set to false to disable LLM tool calling (use if your gateway doesn't support it)
     TOOLS_ENABLED: bool = True
 
+    # Web search provider: "brave" or "duckduckgo" (default, no key required)
+    SEARCH_PROVIDER: str = "duckduckgo"
+    SEARCH_API_KEY: Optional[str] = None
+
     model_config = {"env_file": ".env", "extra": "allow"}
 
     def get_image_config(self) -> Optional[dict]:

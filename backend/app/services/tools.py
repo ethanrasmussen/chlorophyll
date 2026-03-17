@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.config import settings
+
 logger = logging.getLogger(__name__)
 
 URL_PATTERN = re.compile(r'https?://[^\s\'"<>)\]]+')
@@ -36,11 +38,45 @@ _BROWSER_HEADERS = {
 # ── Web search ─────────────────────────────────────────────────────────────────
 
 async def web_search(query: str, max_results: int = 6) -> List[Dict]:
-    """
-    Search DuckDuckGo via the lite endpoint using httpx.
-    Retries without SSL verification if the first attempt fails —
-    the same approach used by fetch_url to handle Docker CA bundle gaps.
-    """
+    """Route to the configured search provider."""
+    provider = settings.SEARCH_PROVIDER.lower()
+    if provider == "brave" and settings.SEARCH_API_KEY:
+        return await _brave_search(query, max_results)
+    return await _duckduckgo_search(query, max_results)
+
+
+async def _brave_search(query: str, max_results: int) -> List[Dict]:
+    """Search via the Brave Search API."""
+    url = "https://api.search.brave.com/res/v1/web/search"
+    headers = {
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip",
+        "X-Subscription-Token": settings.SEARCH_API_KEY,
+    }
+    params = {"q": query, "count": min(max_results, 20)}
+
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+            resp = await client.get(url, headers=headers, params=params)
+            resp.raise_for_status()
+            data = resp.json()
+
+        results = []
+        for item in data.get("web", {}).get("results", []):
+            results.append({
+                "title": item.get("title", ""),
+                "href": item.get("url", ""),
+                "body": item.get("description", ""),
+            })
+        return results
+
+    except Exception as e:
+        logger.warning("Brave search failed for '%s': %s", query, e)
+        return []
+
+
+async def _duckduckgo_search(query: str, max_results: int) -> List[Dict]:
+    """Search DuckDuckGo via the lite HTML endpoint (no API key required)."""
     url = "https://lite.duckduckgo.com/lite/"
     headers = {
         **_BROWSER_HEADERS,
@@ -62,7 +98,6 @@ async def web_search(query: str, max_results: int = 6) -> List[Dict]:
             results = _parse_ddg_lite(resp.text, max_results)
             if results:
                 return results
-            # Got a response but no results; don't retry
             logger.debug("DDG lite returned 0 results for '%s'", query)
             return []
 
@@ -88,9 +123,6 @@ def _parse_ddg_lite(html_text: str, max_results: int) -> List[Dict]:
     soup = BeautifulSoup(html_text, "html.parser")
     results: List[Dict] = []
 
-    # DDG lite: each result is a set of consecutive <tr> rows.
-    # Row N:   <a class="result-link"> — title + URL
-    # Row N+1: <td class="result-snippet"> — snippet text
     for a_tag in soup.find_all("a", class_="result-link"):
         title = a_tag.get_text(strip=True)
         href = a_tag.get("href", "")

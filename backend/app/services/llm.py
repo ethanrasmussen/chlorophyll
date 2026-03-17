@@ -10,6 +10,7 @@ stream_response() yields (event_type, data_dict) tuples:
 import asyncio
 import json
 import logging
+from datetime import date
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 from openai import AsyncOpenAI
@@ -75,7 +76,8 @@ async def _stream_with_tools(
     attempt: int = 1,
 ) -> AsyncGenerator[StreamEvent, None]:
     try:
-        effective_system = system_prompt or ""
+        date_prefix = f"Today's date is {date.today().strftime('%A, %B %d, %Y')}.\n\n"
+        effective_system = date_prefix + (system_prompt or "")
 
         # ── Research mode: gather deep context before calling LLM ──────────
         if research_mode:
@@ -118,16 +120,20 @@ async def _stream_with_tools(
         include_image = image_config is not None
         tools_enabled = settings.TOOLS_ENABLED
 
+        # In research mode the context is already gathered; disable tool calls
+        # so the LLM doesn't immediately exhaust DDG's rate limit again.
+        effective_tools = False if research_mode else tools_enabled
+
         if provider.provider_type == "anthropic":
             async for event in _anthropic_loop_and_stream(
                 provider, model_id, messages, effective_system,
-                cancel_event, image_config, include_image, tools_enabled,
+                cancel_event, image_config, include_image, effective_tools,
             ):
                 yield event
         else:
             async for event in _openai_loop_and_stream(
                 provider, model_id, messages, effective_system,
-                cancel_event, image_config, include_image, tools_enabled,
+                cancel_event, image_config, include_image, effective_tools,
             ):
                 yield event
 
@@ -312,7 +318,13 @@ async def _anthropic_loop_and_stream(
             return
 
         if response.stop_reason != "tool_use":
-            break
+            # Yield the text the model already produced — no second API call needed.
+            for block in response.content:
+                if getattr(block, "type", None) == "text" and block.text:
+                    if cancel_event.is_set():
+                        return
+                    yield ("token", {"token": block.text})
+            return
 
         # Serialize SDK objects → plain dicts so Pydantic v2 doesn't choke on
         # NoneType → PyBool coercion when re-passing to the next API call.
@@ -346,7 +358,7 @@ async def _anthropic_loop_and_stream(
             })
         kwargs["messages"].append({"role": "user", "content": tool_results})
 
-    # Stream final response without tools
+    # Loop exhausted (5 tool rounds) — stream a final response without tools.
     final_kwargs = {k: v for k, v in kwargs.items() if k != "tools"}
     async for event in _anthropic_stream_plain(
         client, model_id, final_kwargs.get("messages", anthropic_msgs),

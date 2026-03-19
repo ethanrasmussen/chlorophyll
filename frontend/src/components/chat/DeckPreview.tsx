@@ -30,7 +30,6 @@ export function DeckPreview({ title, slides, file_id, slide_image_ids = [] }: De
   const prev = () => setCurrent(i => Math.max(0, i - 1))
   const next = () => setCurrent(i => Math.min(total - 1, i + 1))
 
-  const currentImageId = slide_image_ids[clampedCurrent]
   const currentSlide = slides[clampedCurrent]
   const imgFailed = imgErrors[clampedCurrent]
 
@@ -57,16 +56,24 @@ export function DeckPreview({ title, slides, file_id, slide_image_ids = [] }: De
 
         {/* Slide image area */}
         <div className="relative bg-bg-base" style={{ aspectRatio: '16/9' }}>
-          {currentImageId && !imgFailed ? (
-            <img
-              key={clampedCurrent}
-              src={api.decks.downloadUrl(currentImageId)}
-              alt={`Slide ${clampedCurrent + 1}`}
-              className="w-full h-full object-contain"
-              onError={() => setImgErrors(e => ({ ...e, [clampedCurrent]: true }))}
-            />
-          ) : (
-            /* Fallback: text-based slide view */
+          {/* Render all slide images at once so they preload; only the current one is visible */}
+          {hasImages && slide_image_ids.map((imageId, i) => (
+            !imgErrors[i] && (
+              <img
+                key={imageId}
+                src={api.decks.downloadUrl(imageId)}
+                alt={`Slide ${i + 1}`}
+                className={cn(
+                  'absolute inset-0 w-full h-full object-contain transition-opacity duration-150',
+                  i === clampedCurrent ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                )}
+                onError={() => setImgErrors(e => ({ ...e, [i]: true }))}
+              />
+            )
+          ))}
+
+          {/* Text fallback — shown when no images or current image failed */}
+          {(!hasImages || imgFailed) && (
             <div className="absolute inset-0 flex flex-col justify-center px-8 py-6">
               {currentSlide ? (
                 <>

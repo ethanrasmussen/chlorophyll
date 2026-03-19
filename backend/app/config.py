@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     IMAGE_PROVIDER_API_KEY: Optional[str] = None
     IMAGE_PROVIDER_MODEL: str = "dall-e-3"
 
+    # Presenton deck generation service URL (internal Docker network)
+    PRESENTON_URL: str = "http://presenton:80"
+
     # Set to false to disable LLM tool calling (use if your gateway doesn't support it)
     TOOLS_ENABLED: bool = True
 

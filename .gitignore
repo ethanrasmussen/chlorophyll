@@ -36,6 +36,9 @@ Thumbs.db
 *.swp
 *.swo
 
+# Presenton config (contains API keys)
+presenton.env
+
 # Database
 *.sqlite
 *.db

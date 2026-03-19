@@ -1,22 +1,25 @@
 """
-Deck generation service: LLM → JSON slide data → .pptx file.
+Deck generation service: LLM → JSON slide outline → Presenton PPTX.
 
 generate_deck() returns {title, slides, file_id}
+  - slides: list of {title, bullets} dicts (used for in-chat preview)
+  - file_id: base64url-encoded Presenton path, used by decks_router to proxy download
 """
+import base64
 import json
 import logging
-import os
-import uuid
 from typing import Any, Dict, List, Optional
+
+import httpx
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-DECKS_DIR = "/tmp/decks"
+# ── Slide outline prompt (generates JSON for preview + slides_markdown for Presenton) ──
 
 DECK_SYSTEM_PROMPT = """\
-You are a presentation designer. Generate a PowerPoint slide deck as JSON.
+You are a presentation designer. Generate a PowerPoint slide deck outline as JSON.
 
 Return ONLY valid JSON with this exact structure — no markdown fences, no other text:
 {
@@ -30,11 +33,11 @@ Return ONLY valid JSON with this exact structure — no markdown fences, no othe
 }
 
 Guidelines:
-- Include 6-12 slides total
-- Each slide has a clear, concise title and 3-6 bullet points
-- Bullet points should be short, impactful phrases (not full sentences)
-- First slide is the title slide (bullets = [] or a single subtitle)
-- Last slide is a summary or key takeaways slide
+- Include 8-12 slides total
+- Each slide has a clear, concise title and 3-5 bullet points
+- Bullet points should be short, impactful phrases
+- First slide is a title/intro slide (bullets = [] or a single subtitle string)
+- Last slide is a key takeaways or next steps slide
 - Return ONLY the JSON object, nothing else
 """
 
@@ -44,22 +47,18 @@ async def generate_deck(
     model_id: str,
     research_context: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Generate a deck for *topic*. Returns {title, slides, file_id}."""
-    provider = settings.get_provider_for_model(model_id)
-    if not provider:
-        raise ValueError(f"No provider configured for model '{model_id}'")
+    """
+    Generate a deck for *topic*. Returns {title, slides, file_id}.
 
-    user_content = f"Create a slide deck about: {topic}"
-    if research_context:
-        user_content += f"\n\nUse this research context:\n{research_context[:8000]}"
-
-    if provider.provider_type == "anthropic":
-        slide_data = await _call_anthropic(provider, model_id, user_content)
-    else:
-        slide_data = await _call_openai(provider, model_id, user_content)
-
-    file_id = str(uuid.uuid4())
-    _create_pptx(slide_data, file_id)
+    Steps:
+      1. Call Chlorophyll's configured LLM to get a JSON slide outline (for preview).
+      2. Convert the outline to slides_markdown for Presenton.
+      3. POST to Presenton to generate a styled PPTX.
+      4. Return the outline + a file_id that encodes the Presenton download path.
+    """
+    slide_data = await _generate_outline(topic, model_id, research_context)
+    slides_markdown = _to_slides_markdown(slide_data["slides"])
+    file_id = await _presenton_generate(topic, slides_markdown)
 
     return {
         "title": slide_data.get("title", topic),
@@ -68,7 +67,25 @@ async def generate_deck(
     }
 
 
-async def _call_anthropic(provider, model_id: str, user_content: str) -> Dict:
+# ── Step 1: Generate slide outline via LLM ────────────────────────────────────
+
+async def _generate_outline(
+    topic: str, model_id: str, research_context: Optional[str]
+) -> Dict:
+    provider = settings.get_provider_for_model(model_id)
+    if not provider:
+        raise ValueError(f"No provider configured for model '{model_id}'")
+
+    user_content = f"Create a slide deck outline about: {topic}"
+    if research_context:
+        user_content += f"\n\nUse this research context:\n{research_context[:8000]}"
+
+    if provider.provider_type == "anthropic":
+        return await _outline_anthropic(provider, model_id, user_content)
+    return await _outline_openai(provider, model_id, user_content)
+
+
+async def _outline_anthropic(provider, model_id: str, user_content: str) -> Dict:
     from anthropic import AsyncAnthropic
 
     extra: Dict = {}
@@ -94,7 +111,7 @@ async def _call_anthropic(provider, model_id: str, user_content: str) -> Dict:
     return _parse_json(text)
 
 
-async def _call_openai(provider, model_id: str, user_content: str) -> Dict:
+async def _outline_openai(provider, model_id: str, user_content: str) -> Dict:
     from openai import AsyncOpenAI
 
     if provider.api_key_header and provider.api_key_header.lower() != "authorization":
@@ -123,12 +140,10 @@ async def _call_openai(provider, model_id: str, user_content: str) -> Dict:
 
 def _parse_json(text: str) -> Dict:
     text = text.strip()
-    # Strip markdown code fences if present
     if text.startswith("```"):
         text = text.split("\n", 1)[-1]
-        if text.endswith("```"):
+        if "```" in text:
             text = text[: text.rfind("```")]
-    # Find outermost JSON object
     start = text.find("{")
     end = text.rfind("}") + 1
     if start >= 0 and end > start:
@@ -137,40 +152,53 @@ def _parse_json(text: str) -> Dict:
         return json.loads(text)
     except json.JSONDecodeError as e:
         logger.error("Failed to parse deck JSON: %s\nText: %s", e, text[:500])
-        raise ValueError(f"LLM returned invalid JSON for deck: {e}")
+        raise ValueError(f"LLM returned invalid JSON for deck outline: {e}")
 
 
-def _create_pptx(slide_data: Dict, file_id: str) -> str:
-    """Build a .pptx file and save it; returns the file path."""
-    from pptx import Presentation
-    from pptx.util import Inches, Pt
+# ── Step 2: Convert outline to slides_markdown ────────────────────────────────
 
-    os.makedirs(DECKS_DIR, exist_ok=True)
+def _to_slides_markdown(slides: List[Dict]) -> List[str]:
+    """Convert [{title, bullets}] to a list of markdown strings for Presenton."""
+    result = []
+    for slide in slides:
+        title = slide.get("title", "")
+        bullets = slide.get("bullets", [])
+        md = f"# {title}"
+        if bullets:
+            md += "\n\n" + "\n".join(f"- {b}" for b in bullets)
+        result.append(md)
+    return result
 
-    prs = Presentation()
-    prs.slide_width = Inches(13.33)
-    prs.slide_height = Inches(7.5)
 
-    slides: List[Dict] = slide_data.get("slides", [])
+# ── Step 3: Call Presenton and return file_id ─────────────────────────────────
 
-    for i, slide_info in enumerate(slides):
-        layout = prs.slide_layouts[0] if i == 0 else prs.slide_layouts[1]
-        slide = prs.slides.add_slide(layout)
+async def _presenton_generate(topic: str, slides_markdown: List[str]) -> str:
+    """
+    POST to Presenton's generation endpoint.
+    Returns a base64url-encoded file_id derived from the returned path.
+    """
+    url = f"{settings.PRESENTON_URL}/api/v1/ppt/presentation/generate"
 
-        title_ph = slide.shapes.title
-        if title_ph:
-            title_ph.text = slide_info.get("title", "")
+    payload = {
+        "content": topic,
+        "slides_markdown": slides_markdown,
+        "n_slides": len(slides_markdown),
+        "include_title_slide": False,
+        "export_as": "pptx",
+        "tone": "professional",
+        "verbosity": "concise",
+        "web_search": False,
+    }
 
-        bullets: List[str] = slide_info.get("bullets", [])
-        if bullets and len(slide.placeholders) > 1:
-            body_ph = slide.placeholders[1]
-            tf = body_ph.text_frame
-            tf.clear()
-            for j, bullet in enumerate(bullets):
-                p = tf.paragraphs[0] if j == 0 else tf.add_paragraph()
-                p.text = bullet
-                p.level = 0
+    async with httpx.AsyncClient(timeout=180) as client:
+        resp = await client.post(url, json=payload)
+        resp.raise_for_status()
+        result = resp.json()
 
-    file_path = os.path.join(DECKS_DIR, f"{file_id}.pptx")
-    prs.save(file_path)
-    return file_path
+    # result["path"] is e.g. "/app_data/exports/My_Deck.pptx"
+    path: str = result["path"]
+    relative = path.removeprefix("/app_data/")  # "exports/My_Deck.pptx"
+
+    # Encode as URL-safe base64 (no padding) so it's safe in a URL path segment
+    file_id = base64.urlsafe_b64encode(relative.encode()).decode().rstrip("=")
+    return file_id

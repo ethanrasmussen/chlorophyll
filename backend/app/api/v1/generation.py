@@ -59,6 +59,66 @@ async def generate_response(
     async def event_stream():
         full_content = ""
         failed = False
+        nid = str(assistant_node.id)
+
+        # ── Deck generation mode ─────────────────────────────────────────────
+        if data.deck_mode:
+            try:
+                from app.services import deck as deck_svc
+                from app.services.research import deep_research
+
+                deck_topic = data.deck_topic or (messages[-1]["content"] if messages else "")
+                research_context = None
+
+                if data.research_mode:
+                    yield f"event: tool_call\ndata: {json.dumps({'tool': 'deep_research', 'label': f'Researching: \"{deck_topic[:60]}\"', 'id': 'research', 'node_id': nid})}\n\n"
+                    research_context = await deep_research(deck_topic)
+                    yield f"event: tool_result\ndata: {json.dumps({'tool': 'deep_research', 'id': 'research', 'summary': f'Research complete ({len(research_context.split())} words)', 'node_id': nid})}\n\n"
+
+                yield f"event: tool_call\ndata: {json.dumps({'tool': 'generate_deck', 'label': f'Generating slide deck: \"{deck_topic[:50]}\"', 'id': 'deck', 'node_id': nid})}\n\n"
+
+                deck_result = await deck_svc.generate_deck(deck_topic, data.model_id, research_context)
+
+                full_content = "__deck__" + json.dumps({
+                    "title": deck_result["title"],
+                    "slides": deck_result["slides"],
+                    "file_id": deck_result["file_id"],
+                })
+
+                deck_summary = f"{len(deck_result['slides'])} slides generated"
+                yield f"event: tool_result\ndata: {json.dumps({'tool': 'generate_deck', 'id': 'deck', 'summary': deck_summary, 'node_id': nid})}\n\n"
+                yield f"event: deck\ndata: {json.dumps({**deck_result, 'node_id': nid})}\n\n"
+
+                async with db.begin_nested():
+                    await conv_svc.update_node_content(
+                        db, assistant_node.id, full_content, is_incomplete=False
+                    )
+                    from app.schemas.schemas import ConversationUpdate
+                    await conv_svc.update_conversation(
+                        db, conv_id,
+                        ConversationUpdate(last_opened_node_id=assistant_node.id),
+                    )
+                await db.commit()
+
+                yield f"event: done\ndata: {json.dumps({'node_id': nid, 'content': full_content})}\n\n"
+
+            except asyncio.CancelledError:
+                failed = True
+                raise
+            except Exception as exc:
+                failed = True
+                logger.error("Deck generation error for node %s: %s", assistant_node.id, exc)
+                yield f"event: error\ndata: {json.dumps({'error': str(exc), 'node_id': nid})}\n\n"
+            finally:
+                if failed and not full_content:
+                    try:
+                        await conv_svc.delete_node(db, assistant_node.id)
+                        await db.commit()
+                    except Exception:
+                        pass
+            return
+
+        # ── Normal LLM streaming ─────────────────────────────────────────────
         try:
             async for event_type, event_data in llm_svc.stream_response(
                 data.model_id,
@@ -67,8 +127,6 @@ async def generate_response(
                 str(assistant_node.id),
                 research_mode=data.research_mode,
             ):
-                nid = str(assistant_node.id)
-
                 if event_type == "token":
                     token = event_data.get("token", "")
                     full_content += token
@@ -95,7 +153,7 @@ async def generate_response(
                 )
             await db.commit()
 
-            yield f"event: done\ndata: {json.dumps({'node_id': str(assistant_node.id), 'content': full_content})}\n\n"
+            yield f"event: done\ndata: {json.dumps({'node_id': nid, 'content': full_content})}\n\n"
 
         except asyncio.CancelledError:
             failed = True
@@ -111,7 +169,7 @@ async def generate_response(
                 await db.commit()
             except Exception:
                 pass
-            yield f"event: error\ndata: {json.dumps({'error': str(exc), 'node_id': str(assistant_node.id)})}\n\n"
+            yield f"event: error\ndata: {json.dumps({'error': str(exc), 'node_id': nid})}\n\n"
         finally:
             if failed and not full_content:
                 try:

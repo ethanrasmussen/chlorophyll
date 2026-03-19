@@ -38,8 +38,8 @@ interface ConversationStore {
   setSelectedModel: (model: string) => void
   setBranchFrom: (nodeId: string | null) => void
 
-  createConversationAndSend: (content: string, systemPrompt?: string, researchMode?: boolean) => Promise<void>
-  sendMessage: (content: string, researchMode?: boolean) => Promise<void>
+  createConversationAndSend: (content: string, systemPrompt?: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string) => Promise<void>
+  sendMessage: (content: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string) => Promise<void>
   regenerate: (assistantNodeId: string) => Promise<void>
   stopGeneration: () => Promise<void>
   editAndResend: (userNodeId: string, newContent: string) => Promise<void>
@@ -53,7 +53,7 @@ interface ConversationStore {
   refreshTreeNodes: () => Promise<void>
 
   // Internal
-  _streamResponse: (convId: string, userNodeId: string, researchMode?: boolean) => Promise<void>
+  _streamResponse: (convId: string, userNodeId: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string) => Promise<void>
 }
 
 export const useConversationStore = create<ConversationStore>((set, get) => ({
@@ -128,7 +128,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     set({ treeNodes: nodes })
   },
 
-  createConversationAndSend: async (content, systemPrompt, researchMode = false) => {
+  createConversationAndSend: async (content, systemPrompt, researchMode = false, deckMode = false, deckTopic) => {
     const conv = await api.conversations.create({ system_prompt: systemPrompt })
     set(s => ({ conversations: [conv, ...s.conversations] }))
     set({ activeConversationId: conv.id, treeNodes: [], currentPath: [] })
@@ -142,10 +142,10 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       activeNodeId: userNode.id,
     }))
 
-    await get()._streamResponse(conv.id, userNode.id, researchMode)
+    await get()._streamResponse(conv.id, userNode.id, researchMode, deckMode, deckTopic)
   },
 
-  sendMessage: async (content, researchMode = false) => {
+  sendMessage: async (content, researchMode = false, deckMode = false, deckTopic) => {
     const { activeConversationId, currentPath, branchFromNodeId } = get()
     if (!activeConversationId) return
 
@@ -167,7 +167,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       branchFromNodeId: null,
     }))
 
-    await get()._streamResponse(activeConversationId, userNode.id, researchMode)
+    await get()._streamResponse(activeConversationId, userNode.id, researchMode, deckMode, deckTopic)
   },
 
   regenerate: async (assistantNodeId) => {
@@ -316,7 +316,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     }))
   },
 
-  _streamResponse: async (convId, userNodeId, researchMode = false) => {
+  _streamResponse: async (convId, userNodeId, researchMode = false, deckMode = false, deckTopic?) => {
     const { selectedModel } = get()
     const controller = new AbortController()
 
@@ -347,7 +347,8 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
 
     try {
       for await (const event of streamGenerate(
-        convId, userNodeId, selectedModel, undefined, controller.signal, researchMode
+        convId, userNodeId, selectedModel, undefined, controller.signal,
+        researchMode, deckMode, deckTopic
       )) {
         if (event.type === 'tool_call') {
           set(s => ({
@@ -367,6 +368,21 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
               te.id === event.id
                 ? { ...te, status: 'done', summary: event.summary }
                 : te
+            ),
+          }))
+        } else if (event.type === 'deck') {
+          accumulated = '__deck__' + JSON.stringify({
+            title: event.title ?? '',
+            slides: event.slides ?? [],
+            file_id: event.file_id ?? '',
+          })
+          set(s => ({
+            streamingContent: accumulated,
+            currentPath: s.currentPath.map(n =>
+              n.id === '__streaming__' ? { ...n, content: accumulated } : n
+            ),
+            treeNodes: s.treeNodes.map(n =>
+              n.id === '__streaming__' ? { ...n, content: accumulated } : n
             ),
           }))
         } else if (event.type === 'token' && event.token) {

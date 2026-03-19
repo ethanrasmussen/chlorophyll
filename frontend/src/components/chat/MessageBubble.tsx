@@ -6,11 +6,12 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import {
   GitBranch, Pencil, RefreshCw, Copy, Check, User, Sparkles,
-  AlertTriangle, Loader2, Search, Globe, ImageIcon, FlaskConical,
+  AlertTriangle, Loader2, Search, Globe, ImageIcon, FlaskConical, Presentation,
 } from 'lucide-react'
 import { cn, relativeTime, formatAbsoluteTime } from '@/lib/utils'
 import { useConversationStore, ToolEvent } from '@/store/conversationStore'
 import { BranchNavigator } from './BranchNavigator'
+import { DeckPreview } from './DeckPreview'
 import type { Node } from '@/lib/api'
 
 interface MessageBubbleProps {
@@ -159,6 +160,15 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
               </button>
             </div>
           </div>
+        ) : content.startsWith('__deck__') ? (
+          (() => {
+            try {
+              const deck = JSON.parse(content.slice('__deck__'.length))
+              return <DeckPreview {...deck} />
+            } catch {
+              return <p className="text-sm text-text-muted italic">Deck data unavailable</p>
+            }
+          })()
         ) : (
           <div className="message-prose">
             {isStreaming && !content ? (
@@ -196,7 +206,7 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
         )}
 
         {/* Streaming cursor */}
-        {isStreaming && content && (
+        {isStreaming && content && !content.startsWith('__deck__') && (
           <span className="inline-block w-0.5 h-4 bg-accent-primary ml-0.5 animate-pulse" />
         )}
       </div>
@@ -336,6 +346,7 @@ const TOOL_ICONS: Record<string, React.ReactNode> = {
   fetch_url:     <Globe size={10} />,
   generate_image:<ImageIcon size={10} />,
   deep_research: <FlaskConical size={10} />,
+  generate_deck: <Presentation size={10} />,
 }
 
 function ToolEventBadge({ event }: { event: ToolEvent }) {

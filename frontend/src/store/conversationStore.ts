@@ -375,6 +375,8 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
             title: event.title ?? '',
             slides: event.slides ?? [],
             file_id: event.file_id ?? '',
+            pdf_file_id: event.pdf_file_id ?? '',
+            slide_image_ids: event.slide_image_ids ?? [],
           })
           set(s => ({
             streamingContent: accumulated,

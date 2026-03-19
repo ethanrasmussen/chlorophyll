@@ -1,19 +1,18 @@
-"""Proxy endpoint: streams deck files from Presenton's static file server."""
+"""Serve deck files (PPTX, PDF, slide images) from the shared Presenton data volume."""
 import base64
 import os
 
-import httpx
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
-
-from app.config import settings
+from fastapi.responses import FileResponse
 
 router = APIRouter(prefix="/decks", tags=["decks"])
+
+# The presenton_data Docker volume is mounted here in the backend container.
+PRESENTON_DATA = "/presenton_data"
 
 
 def _decode_file_id(file_id: str) -> str:
     """Decode a base64url file_id back to a relative path (e.g. 'exports/My.pptx')."""
-    # Restore padding
     padded = file_id + "=" * (-len(file_id) % 4)
     try:
         return base64.urlsafe_b64decode(padded).decode("utf-8")
@@ -25,26 +24,40 @@ def _decode_file_id(file_id: str) -> str:
 async def download_deck(file_id: str):
     relative_path = _decode_file_id(file_id)
 
-    # Security: only allow paths inside "exports/", no traversal
-    if not relative_path.startswith("exports/") or ".." in relative_path:
+    # Security: reject traversal attempts and absolute paths
+    if ".." in relative_path or relative_path.startswith("/"):
         raise HTTPException(status_code=400, detail="Invalid file path")
 
-    presenton_url = f"{settings.PRESENTON_URL}/app_data/{relative_path}"
-    filename = os.path.basename(relative_path) or "deck.pptx"
+    # Resolve to absolute path and ensure it stays within the data directory
+    base = os.path.realpath(PRESENTON_DATA)
+    filepath = os.path.realpath(os.path.join(PRESENTON_DATA, relative_path))
+    if not filepath.startswith(base + os.sep) and filepath != base:
+        raise HTTPException(status_code=400, detail="Invalid file path")
 
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.get(presenton_url)
+    if not os.path.isfile(filepath):
+        raise HTTPException(status_code=404, detail="File not found")
 
-    if resp.status_code == 404:
-        raise HTTPException(status_code=404, detail="Deck not found")
-    if not resp.is_success:
-        raise HTTPException(status_code=502, detail="Failed to fetch deck from Presenton")
+    ext = os.path.splitext(filepath)[1].lower()
+    filename = os.path.basename(filepath)
 
-    return Response(
-        content=resp.content,
-        media_type=(
+    if ext == ".pdf":
+        media_type = "application/pdf"
+        disposition = f'inline; filename="{filename}"'
+    elif ext in (".jpg", ".jpeg"):
+        media_type = "image/jpeg"
+        disposition = f'inline; filename="{filename}"'
+    elif ext == ".png":
+        media_type = "image/png"
+        disposition = f'inline; filename="{filename}"'
+    else:
+        media_type = (
             "application/vnd.openxmlformats-officedocument"
             ".presentationml.presentation"
-        ),
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+        disposition = f'attachment; filename="{filename}"'
+
+    return FileResponse(
+        filepath,
+        media_type=media_type,
+        headers={"Content-Disposition": disposition},
     )

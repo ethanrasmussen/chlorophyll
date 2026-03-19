@@ -1,13 +1,17 @@
 """
-Deck generation service: LLM → JSON slide outline → Presenton PPTX.
+Deck generation service: LLM → JSON slide outline → Presenton PPTX + PDF → slide images.
 
-generate_deck() returns {title, slides, file_id}
-  - slides: list of {title, bullets} dicts (used for in-chat preview)
-  - file_id: base64url-encoded Presenton path, used by decks_router to proxy download
+generate_deck() returns {title, slides, file_id, pdf_file_id, slide_image_ids}
+  - slides:          list of {title, bullets} dicts (text fallback)
+  - file_id:         base64url-encoded PPTX path  (download)
+  - pdf_file_id:     base64url-encoded PDF path   (unused by frontend, kept for compat)
+  - slide_image_ids: list of base64url-encoded JPEG image paths (visual preview)
 """
+import asyncio
 import base64
 import json
 import logging
+import os
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -16,7 +20,8 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# ── Slide outline prompt (generates JSON for preview + slides_markdown for Presenton) ──
+# Volume mount path: presenton_data is mounted here in the backend container.
+PRESENTON_DATA = "/presenton_data"
 
 DECK_SYSTEM_PROMPT = """\
 You are a presentation designer. Generate a PowerPoint slide deck outline as JSON.
@@ -48,26 +53,43 @@ async def generate_deck(
     research_context: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Generate a deck for *topic*. Returns {title, slides, file_id}.
+    Generate a deck for *topic*. Returns {title, slides, file_id, pdf_file_id, slide_image_ids}.
 
     Steps:
-      1. Call Chlorophyll's configured LLM to get a JSON slide outline (for preview).
-      2. Convert the outline to slides_markdown for Presenton.
-      3. POST to Presenton to generate a styled PPTX.
-      4. Return the outline + a file_id that encodes the Presenton download path.
+      1. Call Chlorophyll's LLM to get a JSON slide outline (for text fallback).
+      2. Convert the outline to slides_markdown and POST to Presenton → PPTX.
+      3. Call Presenton's export endpoint to render a PDF via Puppeteer.
+      4. Use PyMuPDF to convert PDF pages to JPEG images stored on the shared volume.
+      5. Return the outline + file IDs + image IDs.
     """
     slide_data = await _generate_outline(topic, model_id, research_context)
     slides_markdown = _to_slides_markdown(slide_data["slides"])
-    file_id = await _presenton_generate(topic, slides_markdown)
+
+    pptx_file_id, presentation_id = await _presenton_generate_pptx(
+        topic, slides_markdown
+    )
+
+    pdf_file_id = ""
+    slide_image_ids: List[str] = []
+    try:
+        pdf_file_id = await _presenton_export_pdf(presentation_id)
+        slide_image_ids = await _generate_slide_images(pdf_file_id, presentation_id)
+    except Exception as e:
+        logger.warning(
+            "PDF/slide image generation failed for presentation %s: %s",
+            presentation_id, e,
+        )
 
     return {
         "title": slide_data.get("title", topic),
         "slides": slide_data.get("slides", []),
-        "file_id": file_id,
+        "file_id": pptx_file_id,
+        "pdf_file_id": pdf_file_id,
+        "slide_image_ids": slide_image_ids,
     }
 
 
-# ── Step 1: Generate slide outline via LLM ────────────────────────────────────
+# ── Step 1: LLM slide outline ─────────────────────────────────────────────────
 
 async def _generate_outline(
     topic: str, model_id: str, research_context: Optional[str]
@@ -155,10 +177,9 @@ def _parse_json(text: str) -> Dict:
         raise ValueError(f"LLM returned invalid JSON for deck outline: {e}")
 
 
-# ── Step 2: Convert outline to slides_markdown ────────────────────────────────
+# ── Step 2: slides_markdown conversion ───────────────────────────────────────
 
 def _to_slides_markdown(slides: List[Dict]) -> List[str]:
-    """Convert [{title, bullets}] to a list of markdown strings for Presenton."""
     result = []
     for slide in slides:
         title = slide.get("title", "")
@@ -170,15 +191,30 @@ def _to_slides_markdown(slides: List[Dict]) -> List[str]:
     return result
 
 
-# ── Step 3: Call Presenton and return file_id ─────────────────────────────────
+# ── Step 3: Presenton PPTX generation ────────────────────────────────────────
 
-async def _presenton_generate(topic: str, slides_markdown: List[str]) -> str:
-    """
-    POST to Presenton's generation endpoint.
-    Returns a base64url-encoded file_id derived from the returned path.
-    """
+def _encode_path(presenton_path: str) -> str:
+    """Convert '/app_data/exports/foo.pptx' → base64url file_id."""
+    relative = presenton_path.removeprefix("/app_data/")
+    return base64.urlsafe_b64encode(relative.encode()).decode().rstrip("=")
+
+
+def _encode_relative(relative_path: str) -> str:
+    """Encode a relative path (from volume root) as a base64url file_id."""
+    return base64.urlsafe_b64encode(relative_path.encode()).decode().rstrip("=")
+
+
+def _decode_file_id(file_id: str) -> str:
+    """Decode a base64url file_id back to a relative path."""
+    padded = file_id + "=" * (-len(file_id) % 4)
+    return base64.urlsafe_b64decode(padded).decode("utf-8")
+
+
+async def _presenton_generate_pptx(
+    topic: str, slides_markdown: List[str]
+) -> tuple[str, str]:
+    """Returns (pptx_file_id, presentation_id)."""
     url = f"{settings.PRESENTON_URL}/api/v1/ppt/presentation/generate"
-
     payload = {
         "content": topic,
         "slides_markdown": slides_markdown,
@@ -195,10 +231,83 @@ async def _presenton_generate(topic: str, slides_markdown: List[str]) -> str:
         resp.raise_for_status()
         result = resp.json()
 
-    # result["path"] is e.g. "/app_data/exports/My_Deck.pptx"
-    path: str = result["path"]
-    relative = path.removeprefix("/app_data/")  # "exports/My_Deck.pptx"
+    pptx_file_id = _encode_path(result["path"])
+    presentation_id = str(result["presentation_id"])
+    return pptx_file_id, presentation_id
 
-    # Encode as URL-safe base64 (no padding) so it's safe in a URL path segment
-    file_id = base64.urlsafe_b64encode(relative.encode()).decode().rstrip("=")
-    return file_id
+
+# ── Step 4: Presenton PDF export (Puppeteer screenshot of rendered slides) ───
+
+async def _presenton_export_pdf(presentation_id: str) -> str:
+    """
+    Asks Presenton to render the presentation as a PDF via Puppeteer.
+    Returns pdf_file_id (base64url-encoded path).
+    """
+    url = f"{settings.PRESENTON_URL}/api/v1/ppt/presentation/export"
+    payload = {"id": presentation_id, "export_as": "pdf"}
+
+    async with httpx.AsyncClient(timeout=180) as client:
+        resp = await client.post(url, json=payload)
+        resp.raise_for_status()
+        result = resp.json()
+
+    return _encode_path(result["path"])
+
+
+# ── Step 5: Convert PDF pages to JPEG images using PyMuPDF ──────────────────
+
+async def _generate_slide_images(pdf_file_id: str, presentation_id: str) -> List[str]:
+    """Run PDF→JPEG conversion in a thread pool to avoid blocking the event loop."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(
+        None, _generate_slide_images_sync, pdf_file_id, presentation_id
+    )
+
+
+def _generate_slide_images_sync(pdf_file_id: str, presentation_id: str) -> List[str]:
+    """
+    Synchronous: open the PDF from the shared volume, render each page to JPEG,
+    store under images/slides/{presentation_id}/, return list of encoded image IDs.
+    """
+    try:
+        import fitz  # PyMuPDF
+    except ImportError:
+        logger.warning("PyMuPDF not installed — slide image generation disabled")
+        return []
+
+    if not pdf_file_id:
+        return []
+
+    pdf_relative = _decode_file_id(pdf_file_id)          # e.g. "exports/Title.pdf"
+    pdf_path = os.path.join(PRESENTON_DATA, pdf_relative)
+
+    if not os.path.isfile(pdf_path):
+        logger.warning("PDF not found at %s, skipping slide image generation", pdf_path)
+        return []
+
+    slides_rel_dir = f"images/slides/{presentation_id}"
+    slides_abs_dir = os.path.join(PRESENTON_DATA, slides_rel_dir)
+    os.makedirs(slides_abs_dir, exist_ok=True)
+
+    image_ids: List[str] = []
+    try:
+        doc = fitz.open(pdf_path)
+        mat = fitz.Matrix(1.5, 1.5)  # 1.5× scale → ~1920×1080 for 16:9 slides
+
+        for i, page in enumerate(doc):
+            pix = page.get_pixmap(matrix=mat, colorspace=fitz.csRGB)
+            img_relative = f"{slides_rel_dir}/slide_{i}.jpg"
+            img_path = os.path.join(PRESENTON_DATA, img_relative)
+            img_bytes = pix.tobytes(output="jpeg", jpg_quality=88)
+            with open(img_path, "wb") as f:
+                f.write(img_bytes)
+            image_ids.append(_encode_relative(img_relative))
+
+        doc.close()
+        logger.info(
+            "Generated %d slide images for presentation %s", len(image_ids), presentation_id
+        )
+    except Exception as e:
+        logger.error("Slide image generation error for presentation %s: %s", presentation_id, e)
+
+    return image_ids

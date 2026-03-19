@@ -83,9 +83,12 @@ async def generate_response(
                     "title": deck_result["title"],
                     "slides": deck_result["slides"],
                     "file_id": deck_result["file_id"],
+                    "pdf_file_id": deck_result.get("pdf_file_id", ""),
+                    "slide_image_ids": deck_result.get("slide_image_ids", []),
                 })
 
-                deck_summary = f"{len(deck_result['slides'])} slides generated"
+                n_slides = len(deck_result['slides'])
+                deck_summary = f"{n_slides} slides generated"
                 yield f"event: tool_result\ndata: {json.dumps({'tool': 'generate_deck', 'id': 'deck', 'summary': deck_summary, 'node_id': nid})}\n\n"
                 yield f"event: deck\ndata: {json.dumps({**deck_result, 'node_id': nid})}\n\n"
 

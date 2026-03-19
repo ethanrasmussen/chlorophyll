@@ -150,6 +150,8 @@ export interface StreamEvent {
   title?: string
   slides?: DeckSlide[]
   file_id?: string
+  pdf_file_id?: string
+  slide_image_ids?: string[]
 }
 
 export async function* streamGenerate(

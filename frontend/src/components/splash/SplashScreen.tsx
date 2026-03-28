@@ -1,6 +1,6 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
-import { ArrowUp, FlaskConical, Presentation, AlertTriangle } from 'lucide-react'
+import { ArrowUp, FlaskConical, Presentation, AlertTriangle, Palette } from 'lucide-react'
 import { useConversationStore } from '@/store/conversationStore'
 import { ModelSelector } from '@/components/ui/ModelSelector'
 import { cn } from '@/lib/utils'
@@ -29,6 +29,7 @@ export function SplashScreen() {
   const warnBranch = input.trim() ? hasBranchDirective(input) : false
   const isResearch = !!parsed?.researchMode && !warnBranch
   const isDeck = !!parsed?.deckMode && !parsed?.multiBranch
+  const isDesign = !!parsed?.designMode && !parsed?.multiBranch
 
   const handleSubmit = async () => {
     if (!input.trim() || isGenerating) return
@@ -38,11 +39,13 @@ export function SplashScreen() {
 
     // /branch and /endbranch are not usable as the first message — send cleanContent only
     await createConversationAndSend(
-      p.cleanContent || p.deckTopic,
+      p.cleanContent || p.deckTopic || p.designDescription,
       undefined,
       p.researchMode,
       p.deckMode,
       p.deckTopic || p.cleanContent,
+      p.designMode,
+      p.designDescription || p.cleanContent,
     )
   }
 
@@ -53,7 +56,7 @@ export function SplashScreen() {
     }
   }
 
-  const sendVariant = isDeck ? 'deck' : isResearch ? 'research' : 'default'
+  const sendVariant = isDeck ? 'deck' : isDesign ? 'design' : isResearch ? 'research' : 'default'
 
   return (
     <div className="flex flex-col items-center justify-center flex-1 px-6 relative overflow-hidden">
@@ -110,11 +113,22 @@ export function SplashScreen() {
             </div>
           )}
 
+          {/* Design mode */}
+          {isDesign && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-accent-primary/10 border border-accent-primary/20 text-accent-glow text-xs">
+              <Palette size={11} className="flex-shrink-0" />
+              <span>
+                Interactive design mode — generates an embedded visual widget
+                {parsed?.designDescription ? ` · "${parsed.designDescription}"` : ''}
+              </span>
+            </div>
+          )}
+
           <div className={cn(
             'relative bg-bg-surface border rounded-xl p-1 shadow-glow-sm transition-all',
             warnBranch
               ? 'border-warning/40 focus-within:border-warning/60'
-              : isDeck
+              : isDeck || isDesign
               ? 'border-accent-primary/50 focus-within:border-accent-primary/70'
               : isResearch
               ? 'border-accent-secondary/50 focus-within:border-accent-secondary/70'
@@ -125,7 +139,7 @@ export function SplashScreen() {
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Start a new conversation… (/research, /deck <topic>)"
+              placeholder="Start a new conversation… (/research, /deck <topic>, /design <description>)"
               rows={1}
               className="w-full bg-transparent px-4 py-3 text-sm text-text-primary placeholder:text-text-muted resize-none focus:outline-none"
               style={{ minHeight: '44px', maxHeight: '160px' }}
@@ -141,6 +155,8 @@ export function SplashScreen() {
                     ? 'bg-bg-elevated text-text-muted cursor-not-allowed'
                     : sendVariant === 'deck'
                     ? 'bg-accent-primary hover:bg-accent-glow text-bg-base shadow-glow'
+                    : sendVariant === 'design'
+                    ? 'bg-accent-primary hover:bg-accent-glow text-bg-base shadow-glow'
                     : sendVariant === 'research'
                     ? 'bg-accent-secondary hover:bg-accent-primary text-white shadow-glow-sm'
                     : 'bg-accent-secondary hover:bg-accent-primary text-white shadow-glow-sm'
@@ -148,6 +164,8 @@ export function SplashScreen() {
                 title={
                   sendVariant === 'deck'
                     ? 'Generate slide deck (Enter)'
+                    : sendVariant === 'design'
+                    ? 'Generate interactive widget (Enter)'
                     : sendVariant === 'research'
                     ? 'Deep research (Enter)'
                     : 'Send (Enter)'
@@ -155,6 +173,8 @@ export function SplashScreen() {
               >
                 {sendVariant === 'deck'
                   ? <Presentation size={15} />
+                  : sendVariant === 'design'
+                  ? <Palette size={15} />
                   : sendVariant === 'research'
                   ? <FlaskConical size={15} />
                   : <ArrowUp size={16} />

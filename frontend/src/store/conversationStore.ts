@@ -38,8 +38,8 @@ interface ConversationStore {
   setSelectedModel: (model: string) => void
   setBranchFrom: (nodeId: string | null) => void
 
-  createConversationAndSend: (content: string, systemPrompt?: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string) => Promise<void>
-  sendMessage: (content: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string) => Promise<void>
+  createConversationAndSend: (content: string, systemPrompt?: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string) => Promise<void>
+  sendMessage: (content: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string) => Promise<void>
   regenerate: (assistantNodeId: string) => Promise<void>
   stopGeneration: () => Promise<void>
   editAndResend: (userNodeId: string, newContent: string) => Promise<void>
@@ -53,7 +53,7 @@ interface ConversationStore {
   refreshTreeNodes: () => Promise<void>
 
   // Internal
-  _streamResponse: (convId: string, userNodeId: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string) => Promise<void>
+  _streamResponse: (convId: string, userNodeId: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string) => Promise<void>
 }
 
 export const useConversationStore = create<ConversationStore>((set, get) => ({
@@ -128,7 +128,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     set({ treeNodes: nodes })
   },
 
-  createConversationAndSend: async (content, systemPrompt, researchMode = false, deckMode = false, deckTopic) => {
+  createConversationAndSend: async (content, systemPrompt, researchMode = false, deckMode = false, deckTopic, designMode = false, designDescription) => {
     const conv = await api.conversations.create({ system_prompt: systemPrompt })
     set(s => ({ conversations: [conv, ...s.conversations] }))
     set({ activeConversationId: conv.id, treeNodes: [], currentPath: [] })
@@ -142,10 +142,10 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       activeNodeId: userNode.id,
     }))
 
-    await get()._streamResponse(conv.id, userNode.id, researchMode, deckMode, deckTopic)
+    await get()._streamResponse(conv.id, userNode.id, researchMode, deckMode, deckTopic, designMode, designDescription)
   },
 
-  sendMessage: async (content, researchMode = false, deckMode = false, deckTopic) => {
+  sendMessage: async (content, researchMode = false, deckMode = false, deckTopic, designMode = false, designDescription) => {
     const { activeConversationId, currentPath, branchFromNodeId } = get()
     if (!activeConversationId) return
 
@@ -167,7 +167,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       branchFromNodeId: null,
     }))
 
-    await get()._streamResponse(activeConversationId, userNode.id, researchMode, deckMode, deckTopic)
+    await get()._streamResponse(activeConversationId, userNode.id, researchMode, deckMode, deckTopic, designMode, designDescription)
   },
 
   regenerate: async (assistantNodeId) => {
@@ -316,7 +316,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     }))
   },
 
-  _streamResponse: async (convId, userNodeId, researchMode = false, deckMode = false, deckTopic?) => {
+  _streamResponse: async (convId, userNodeId, researchMode = false, deckMode = false, deckTopic?, designMode = false, designDescription?) => {
     const { selectedModel } = get()
     const controller = new AbortController()
 
@@ -348,7 +348,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     try {
       for await (const event of streamGenerate(
         convId, userNodeId, selectedModel, undefined, controller.signal,
-        researchMode, deckMode, deckTopic
+        researchMode, deckMode, deckTopic, designMode, designDescription
       )) {
         if (event.type === 'tool_call') {
           set(s => ({
@@ -377,6 +377,20 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
             file_id: event.file_id ?? '',
             pdf_file_id: event.pdf_file_id ?? '',
             slide_image_ids: event.slide_image_ids ?? [],
+          })
+          set(s => ({
+            streamingContent: accumulated,
+            currentPath: s.currentPath.map(n =>
+              n.id === '__streaming__' ? { ...n, content: accumulated } : n
+            ),
+            treeNodes: s.treeNodes.map(n =>
+              n.id === '__streaming__' ? { ...n, content: accumulated } : n
+            ),
+          }))
+        } else if (event.type === 'design') {
+          accumulated = '__design__' + JSON.stringify({
+            file_id: event.file_id ?? '',
+            title: event.title ?? '',
           })
           set(s => ({
             streamingContent: accumulated,

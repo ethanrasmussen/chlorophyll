@@ -40,7 +40,10 @@ async def download_deck(file_id: str):
     ext = os.path.splitext(filepath)[1].lower()
     filename = os.path.basename(filepath)
 
-    if ext == ".pdf":
+    if ext == ".html":
+        media_type = "text/html"
+        disposition = f'inline; filename="{filename}"'
+    elif ext == ".pdf":
         media_type = "application/pdf"
         disposition = f'inline; filename="{filename}"'
     elif ext in (".jpg", ".jpeg"):

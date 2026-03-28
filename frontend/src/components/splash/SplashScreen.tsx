@@ -1,10 +1,10 @@
 'use client'
-import { useState } from 'react'
-import { ArrowUp, Cpu } from 'lucide-react'
+import { useState, useRef, useEffect } from 'react'
+import { ArrowUp, FlaskConical, Presentation, AlertTriangle } from 'lucide-react'
 import { useConversationStore } from '@/store/conversationStore'
 import { ModelSelector } from '@/components/ui/ModelSelector'
-import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
+import { parseInput, hasBranchDirective } from '@/lib/parseInput'
 
 const EXAMPLE_PROMPTS = [
   'Explain the difference between TCP and UDP',
@@ -14,17 +14,36 @@ const EXAMPLE_PROMPTS = [
 ]
 
 export function SplashScreen() {
-  const router = useRouter()
   const { createConversationAndSend, isGenerating } = useConversationStore()
   const [input, setInput] = useState('')
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 160) + 'px'
+  }, [input])
+
+  const parsed = input.trim() ? parseInput(input) : null
+  const warnBranch = input.trim() ? hasBranchDirective(input) : false
+  const isResearch = !!parsed?.researchMode && !warnBranch
+  const isDeck = !!parsed?.deckMode && !parsed?.multiBranch
 
   const handleSubmit = async () => {
     if (!input.trim() || isGenerating) return
-    const content = input.trim()
+    const p = parseInput(input)
     setInput('')
-    await createConversationAndSend(content)
-    // Navigation happens after the first node is created in the store action
-    // We'll redirect based on the active conversation in the store
+    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+
+    // /branch and /endbranch are not usable as the first message — send cleanContent only
+    await createConversationAndSend(
+      p.cleanContent || p.deckTopic,
+      undefined,
+      p.researchMode,
+      p.deckMode,
+      p.deckTopic || p.cleanContent,
+    )
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -34,16 +53,12 @@ export function SplashScreen() {
     }
   }
 
-  const handleExampleClick = (prompt: string) => {
-    setInput(prompt)
-  }
+  const sendVariant = isDeck ? 'deck' : isResearch ? 'research' : 'default'
 
   return (
     <div className="flex flex-col items-center justify-center flex-1 px-6 relative overflow-hidden">
-      {/* Animated vine background */}
       <VineBackground />
 
-      {/* Main content */}
       <div className="relative z-10 w-full max-w-2xl flex flex-col items-center gap-8">
         {/* Logo + branding */}
         <div className="flex flex-col items-center gap-4 animate-fade-in">
@@ -64,16 +79,56 @@ export function SplashScreen() {
           </div>
         </div>
 
-        {/* Input box */}
-        <div className="w-full animate-fade-up" style={{ animationDelay: '0.1s' }}>
-          <div className="relative bg-bg-surface border border-border-subtle rounded-xl p-1 shadow-glow-sm focus-within:border-accent-primary/50 transition-all">
+        {/* Input box + banners */}
+        <div className="w-full animate-fade-up flex flex-col gap-2" style={{ animationDelay: '0.1s' }}>
+
+          {/* Branch warning */}
+          {warnBranch && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-warning/10 border border-warning/20 text-warning text-xs">
+              <AlertTriangle size={11} className="flex-shrink-0" />
+              <span>/branch and /endbranch are only available in subsequent messages, not the first one</span>
+            </div>
+          )}
+
+          {/* Research mode */}
+          {isResearch && !isDeck && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-accent-secondary/10 border border-accent-secondary/20 text-accent-glow text-xs">
+              <FlaskConical size={11} className="flex-shrink-0" />
+              <span>Deep research mode — the topic will be thoroughly researched with cited sources</span>
+            </div>
+          )}
+
+          {/* Deck mode */}
+          {isDeck && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-accent-primary/10 border border-accent-primary/20 text-accent-glow text-xs">
+              <Presentation size={11} className="flex-shrink-0" />
+              <span>
+                Slide deck mode — generates a downloadable PowerPoint presentation
+                {isResearch ? ' · with deep research' : ''}
+                {parsed?.deckTopic ? ` · "${parsed.deckTopic}"` : ''}
+              </span>
+            </div>
+          )}
+
+          <div className={cn(
+            'relative bg-bg-surface border rounded-xl p-1 shadow-glow-sm transition-all',
+            warnBranch
+              ? 'border-warning/40 focus-within:border-warning/60'
+              : isDeck
+              ? 'border-accent-primary/50 focus-within:border-accent-primary/70'
+              : isResearch
+              ? 'border-accent-secondary/50 focus-within:border-accent-secondary/70'
+              : 'border-border-subtle focus-within:border-accent-primary/50'
+          )}>
             <textarea
+              ref={textareaRef}
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Start a new conversation…"
-              rows={3}
+              placeholder="Start a new conversation… (/research, /deck <topic>)"
+              rows={1}
               className="w-full bg-transparent px-4 py-3 text-sm text-text-primary placeholder:text-text-muted resize-none focus:outline-none"
+              style={{ minHeight: '44px', maxHeight: '160px' }}
             />
             <div className="flex items-center justify-between px-3 pb-2">
               <ModelSelector compact />
@@ -82,12 +137,28 @@ export function SplashScreen() {
                 disabled={!input.trim() || isGenerating}
                 className={cn(
                   'flex items-center justify-center w-8 h-8 rounded-lg transition-all',
-                  input.trim()
+                  !input.trim() || isGenerating
+                    ? 'bg-bg-elevated text-text-muted cursor-not-allowed'
+                    : sendVariant === 'deck'
+                    ? 'bg-accent-primary hover:bg-accent-glow text-bg-base shadow-glow'
+                    : sendVariant === 'research'
                     ? 'bg-accent-secondary hover:bg-accent-primary text-white shadow-glow-sm'
-                    : 'bg-bg-elevated text-text-muted cursor-not-allowed'
+                    : 'bg-accent-secondary hover:bg-accent-primary text-white shadow-glow-sm'
                 )}
+                title={
+                  sendVariant === 'deck'
+                    ? 'Generate slide deck (Enter)'
+                    : sendVariant === 'research'
+                    ? 'Deep research (Enter)'
+                    : 'Send (Enter)'
+                }
               >
-                <ArrowUp size={16} />
+                {sendVariant === 'deck'
+                  ? <Presentation size={15} />
+                  : sendVariant === 'research'
+                  ? <FlaskConical size={15} />
+                  : <ArrowUp size={16} />
+                }
               </button>
             </div>
           </div>
@@ -98,7 +169,7 @@ export function SplashScreen() {
           {EXAMPLE_PROMPTS.map(prompt => (
             <button
               key={prompt}
-              onClick={() => handleExampleClick(prompt)}
+              onClick={() => setInput(prompt)}
               className="px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary bg-bg-surface hover:bg-bg-elevated border border-border-subtle hover:border-accent-primary/30 rounded-full transition-all"
             >
               {prompt}

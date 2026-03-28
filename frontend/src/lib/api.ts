@@ -121,12 +121,21 @@ export const api = {
       return `${BASE}/conversations/${convId}/export?${params}`
     },
   },
+
+  decks: {
+    downloadUrl: (fileId: string) => `${BASE}/decks/${fileId}`,
+  },
 }
 
 // ── SSE streaming ─────────────────────────────────────────────────────────────
 
+export interface DeckSlide {
+  title: string
+  bullets: string[]
+}
+
 export interface StreamEvent {
-  type: 'token' | 'done' | 'error' | 'tool_call' | 'tool_result'
+  type: 'token' | 'done' | 'error' | 'tool_call' | 'tool_result' | 'deck'
   // token events
   token?: string
   node_id?: string
@@ -137,6 +146,12 @@ export interface StreamEvent {
   label?: string
   id?: string
   summary?: string
+  // deck events
+  title?: string
+  slides?: DeckSlide[]
+  file_id?: string
+  pdf_file_id?: string
+  slide_image_ids?: string[]
 }
 
 export async function* streamGenerate(
@@ -146,6 +161,8 @@ export async function* streamGenerate(
   systemPromptOverride?: string,
   signal?: AbortSignal,
   researchMode: boolean = false,
+  deckMode: boolean = false,
+  deckTopic?: string,
 ): AsyncGenerator<StreamEvent> {
   const res = await fetch(`${BASE}/conversations/${convId}/nodes/${nodeId}/generate`, {
     method: 'POST',
@@ -154,6 +171,8 @@ export async function* streamGenerate(
       model_id: modelId,
       system_prompt_override: systemPromptOverride,
       research_mode: researchMode,
+      deck_mode: deckMode,
+      deck_topic: deckTopic,
     }),
     signal,
   })

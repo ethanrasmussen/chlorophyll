@@ -1,70 +1,10 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
-import { ArrowUp, Square, GitBranch, X, GitFork, FlaskConical } from 'lucide-react'
+import { ArrowUp, Square, GitBranch, X, GitFork, FlaskConical, Presentation } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useConversationStore } from '@/store/conversationStore'
 import { ModelSelector } from '@/components/ui/ModelSelector'
-
-interface ParsedInput {
-  cleanContent: string       // message content with directives stripped
-  researchMode: boolean
-  multiBranch: { preamble: string; branches: string[]; suffix: string } | null
-}
-
-/**
- * Parse all special directives from raw input text.
- *
- * Supported directives:
- *   /research          — enables deep research mode (can appear anywhere)
- *   /branch <text>     — starts a new branch (text after /branch is branch-specific content)
- *   /endbranch <text>  — appended to every branch message (max one, must follow /branch)
- *
- * Combined message for each branch:
- *   [preamble] [branch_content] [suffix]  (space-joined, parts trimmed)
- */
-function parseInput(raw: string): ParsedInput {
-  // 1. Strip /research
-  const researchMode = /\/research\b/i.test(raw)
-  const withoutResearch = raw.replace(/\/research\b/gi, '').trim()
-
-  // 2. Parse /branch + /endbranch
-  const lines = withoutResearch.split('\n')
-  const preambleLines: string[] = []
-  const branchChunks: string[][] = []
-  let suffixLines: string[] | null = null
-  let endbranchFound = false
-
-  for (const line of lines) {
-    const branchMatch = line.match(/^\/branch\s*(.*)$/)
-    const endbranchMatch = line.match(/^\/endbranch\s*(.*)$/)
-
-    if (endbranchMatch && !endbranchFound && branchChunks.length > 0) {
-      // First /endbranch after at least one /branch
-      endbranchFound = true
-      suffixLines = [endbranchMatch[1]]
-    } else if (endbranchFound) {
-      suffixLines!.push(line)
-    } else if (branchMatch) {
-      branchChunks.push([branchMatch[1]])
-    } else if (branchChunks.length > 0) {
-      branchChunks[branchChunks.length - 1].push(line)
-    } else {
-      preambleLines.push(line)
-    }
-  }
-
-  const branches = branchChunks.map(ls => ls.join('\n').trim()).filter(Boolean)
-  const preamble = preambleLines.join('\n').trim()
-  const suffix = suffixLines ? suffixLines.join('\n').trim() : ''
-
-  const multiBranch = branches.length >= 2 ? { preamble, branches, suffix } : null
-
-  // cleanContent: original text with /research stripped, /branch directives untouched
-  // (only used for single-message sends)
-  const cleanContent = withoutResearch
-
-  return { cleanContent, researchMode, multiBranch }
-}
+import { parseInput } from '@/lib/parseInput'
 
 export function MessageInput() {
   const {
@@ -90,6 +30,7 @@ export function MessageInput() {
   const parsed = input.trim() ? parseInput(input) : null
   const isMultiBranch = !!parsed?.multiBranch
   const isResearch = !!parsed?.researchMode
+  const isDeck = !!parsed?.deckMode && !isMultiBranch
   const branchCount = parsed?.multiBranch?.branches.length ?? 0
 
   const handleSubmit = async () => {
@@ -106,7 +47,12 @@ export function MessageInput() {
         p.researchMode,
       )
     } else {
-      await sendMessage(p.cleanContent, p.researchMode)
+      await sendMessage(
+        p.cleanContent,
+        p.researchMode,
+        p.deckMode,
+        p.deckTopic || p.cleanContent,
+      )
     }
   }
 
@@ -125,7 +71,7 @@ export function MessageInput() {
     (branchSourceNode && branchSourceNode.content.length > 50 ? '…' : '')
 
   // Determine send button appearance
-  const sendVariant = isMultiBranch ? 'multi' : isResearch ? 'research' : 'default'
+  const sendVariant = isMultiBranch ? 'multi' : isDeck ? 'deck' : isResearch ? 'research' : 'default'
 
   return (
     <div className="flex-shrink-0 border-t border-border-subtle bg-bg-base px-4 py-3">
@@ -157,17 +103,29 @@ export function MessageInput() {
         )}
 
         {/* Research mode (single message) */}
-        {isResearch && !isMultiBranch && (
+        {isResearch && !isMultiBranch && !isDeck && (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-accent-secondary/10 border border-accent-secondary/20 text-xs text-accent-glow">
             <FlaskConical size={11} className="flex-shrink-0" />
             <span>Deep research mode — the topic will be thoroughly researched with cited sources</span>
           </div>
         )}
 
+        {/* Deck mode */}
+        {isDeck && (
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-accent-primary/10 border border-accent-primary/20 text-xs text-accent-glow">
+            <Presentation size={11} className="flex-shrink-0" />
+            <span>
+              Slide deck mode — generates a downloadable PowerPoint presentation
+              {isResearch ? ' · with deep research' : ''}
+              {parsed?.deckTopic ? ` · "${parsed.deckTopic}"` : ''}
+            </span>
+          </div>
+        )}
+
         {/* Input area */}
         <div className={cn(
           'relative bg-bg-surface border rounded-xl p-1 transition-all',
-          isMultiBranch
+          isMultiBranch || isDeck
             ? 'border-accent-primary/50 focus-within:border-accent-primary/70'
             : isResearch
             ? 'border-accent-secondary/50 focus-within:border-accent-secondary/70'
@@ -182,8 +140,8 @@ export function MessageInput() {
             disabled={isGenerating}
             placeholder={
               branchFromNodeId
-                ? 'Type your branch… (/branch for multiple, /research for deep dive)'
-                : 'Message… (/branch to split, /endbranch to append, /research for deep dive)'
+                ? 'Type your branch… (/branch for multiple, /research, /deck <topic>)'
+                : 'Message… (/branch to split, /endbranch to append, /research, /deck <topic>)'
             }
             rows={1}
             className="w-full bg-transparent px-4 py-3 text-sm text-text-primary placeholder:text-text-muted resize-none focus:outline-none disabled:opacity-60"
@@ -209,19 +167,28 @@ export function MessageInput() {
                     ? 'bg-bg-elevated text-text-muted cursor-not-allowed'
                     : sendVariant === 'multi'
                     ? 'bg-accent-primary hover:bg-accent-glow text-bg-base shadow-glow'
-                    : sendVariant === 'research'
-                    ? 'bg-accent-secondary hover:bg-accent-primary text-white shadow-glow-sm'
+                    : sendVariant === 'deck'
+                    ? 'bg-accent-primary hover:bg-accent-glow text-bg-base shadow-glow'
                     : 'bg-accent-secondary hover:bg-accent-primary text-white shadow-glow-sm'
                 )}
                 title={
                   sendVariant === 'multi'
                     ? `Create ${branchCount} branches (Enter)`
+                    : sendVariant === 'deck'
+                    ? 'Generate slide deck (Enter)'
                     : sendVariant === 'research'
                     ? 'Deep research (Enter)'
                     : 'Send (Enter)'
                 }
               >
-                {sendVariant === 'multi' ? <GitFork size={15} /> : sendVariant === 'research' ? <FlaskConical size={15} /> : <ArrowUp size={16} />}
+                {sendVariant === 'multi'
+                  ? <GitFork size={15} />
+                  : sendVariant === 'deck'
+                  ? <Presentation size={15} />
+                  : sendVariant === 'research'
+                  ? <FlaskConical size={15} />
+                  : <ArrowUp size={16} />
+                }
               </button>
             )}
           </div>

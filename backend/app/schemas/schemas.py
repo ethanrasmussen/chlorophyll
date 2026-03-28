@@ -77,6 +77,8 @@ class GenerateRequest(BaseModel):
     model_id: str
     system_prompt_override: Optional[str] = None
     research_mode: bool = False
+    deck_mode: bool = False
+    deck_topic: Optional[str] = None
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────

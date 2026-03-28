@@ -20,6 +20,8 @@ services:
       - "8000:8000"
     env_file:
       - ./backend/.env
+    volumes:
+      - presenton_data:/presenton_data
     depends_on:
       db:
         condition: service_healthy
@@ -46,8 +48,17 @@ services:
       retries: 10
     restart: unless-stopped
 
+  presenton:
+    image: ghcr.io/presenton/presenton:latest
+    env_file:
+      - ./presenton.env
+    volumes:
+      - presenton_data:/app_data
+    restart: unless-stopped
+
 volumes:
   postgres_data:
+  presenton_data:
 
 networks:
   default:

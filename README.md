@@ -2,7 +2,7 @@
 
 An LLM chat application where conversations are represented with tree data structures, rather than the typical sequential conversation. This enables branching off any response to explore multiple directions simultaneously, simple backtracking, and easier context management for conversations. 
 
-**video! --preview**
+https://github.com/user-attachments/assets/f31fbfcb-32d8-49ca-9bf9-5919dafefa6a
 
 ## Quick Start
 **Prerequisites:** [Git](https://git-scm.com/install/) & [Docker](https://www.docker.com/get-started/)
@@ -39,27 +39,32 @@ open `http://localhost:3000` in browser
 - **Slash commands** — Slash commands (detailed below) enable deep web-based research, PPTX slide deck generation, and branch management tools.
 
 ## Chat Branching & Tree View
-**video! --chat_branching**
+
+https://github.com/user-attachments/assets/359c5233-9473-4b50-b7f5-c716b6fcdd14
 
 *Chlorophyll is built for multi-branch chat branching, with conversations represented with tree data structures rather than a sequential conversation. This enables splitting out conversations in multiple directions & easy back-tracking. Slash commands can also be compounded across branches, with `/branch` available to easily split a conversation in one message.*
 
 ## Slide Deck Generation
-**video! --deck**
+
+https://github.com/user-attachments/assets/80341e19-050c-4d24-8d90-9efdeadc7ec5
 
 *Use the `/deck` slash command to generate PowerPoint slide decks (powered by [Presenton](https://github.com/presenton/presenton)). This can also be paired with web search & deep research capabilities for detailed decks. Image generation in slide decks can be enabled in `presenton.env`. Note that demo video is sped up for GH limitations; slide deck generation in example took ~70 seconds.*
 
 ## Deep Research Capability
-**video! --research**
+
+https://github.com/user-attachments/assets/36842998-a6fa-41e6-b5d2-36f9b536295c
 
 *Chlorophyll supports web search out the box, with `/research` slash command for deep research with citations. DDG used by default, with Brave support available (and recommended, see below for setup). Note that demo video is sped up for GH limitations; deep research in example took ~90 seconds.*
 
 ## Image Generation
-**video! --image**
+
+https://github.com/user-attachments/assets/59609df3-f0a3-417f-9c6a-b779ddbae7a9
 
 *Support for image generation in-chat (enable via `backend/.env`).*
 
 ## Search Across Conversations
-**video! --search**
+
+https://github.com/user-attachments/assets/014aa3c3-787a-4a3b-98d9-93695deec3b1
 
 *Out-of-the-box support for search across all conversation history.*
 

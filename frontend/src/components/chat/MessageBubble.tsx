@@ -71,6 +71,7 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
   }
 
   const content = isStreaming ? (streamingContent ?? '') : node.content
+  const isDesignContent = content.startsWith('__design__')
 
   // Determine parent node for branch navigator
   const parentNode = node.parent_id ? treeNodes.find(n => n.id === node.parent_id) : null
@@ -79,7 +80,8 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
     <div
       className={cn(
         'group flex flex-col gap-1 animate-fade-up',
-        isUser ? 'items-end' : 'items-start'
+        isUser ? 'items-end' : 'items-start',
+        isDesignContent && 'w-full'
       )}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
@@ -91,7 +93,8 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
 
       {/* Message card */}
       <div className={cn(
-        'relative max-w-[85%] rounded-xl px-4 py-3',
+        'relative rounded-xl',
+        isDesignContent ? 'w-full px-4 py-3' : 'max-w-[85%] px-4 py-3',
         isUser
           ? 'bg-user-bubble border border-accent-secondary/20 rounded-br-sm'
           : 'bg-assistant-card border border-border-subtle rounded-bl-sm',

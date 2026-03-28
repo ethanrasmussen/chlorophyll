@@ -9,8 +9,8 @@ interface DesignPreviewProps {
   title: string
 }
 
-const MIN_HEIGHT = 120
-const DEFAULT_HEIGHT = 300
+const MIN_HEIGHT = 100
+const DEFAULT_HEIGHT = 200
 
 export function DesignPreview({ file_id, title }: DesignPreviewProps) {
   const [height, setHeight] = useState(DEFAULT_HEIGHT)
@@ -51,14 +51,14 @@ export function DesignPreview({ file_id, title }: DesignPreviewProps) {
 
       {/* Iframe */}
       <div
-        className="rounded-xl border border-border-subtle overflow-hidden bg-bg-surface"
+        className="rounded-xl border border-border-subtle overflow-hidden bg-bg-surface transition-[height] duration-200 ease-out"
         style={{ height }}
       >
         <iframe
           ref={iframeRef}
           src={src}
           sandbox="allow-scripts"
-          className="w-full h-full border-0"
+          className="w-full h-full border-0 block"
           title={title}
         />
       </div>

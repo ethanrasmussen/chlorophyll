@@ -6,6 +6,7 @@ generate_design() returns {file_id, title}
   - title:   short description of the generated widget
 """
 import base64
+import html as _html_module
 import logging
 import os
 import uuid
@@ -388,6 +389,45 @@ function _captureThumbnail() {
 window.addEventListener('load', function() { setTimeout(_captureThumbnail, 1500); });"""
 
 
+async def _capture_thumbnail(abs_html_path: str) -> bytes | None:
+    """Render the widget with headless Chromium and return a JPEG screenshot."""
+    try:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(args=[
+                '--no-sandbox',
+                '--disable-setuid-sandbox',
+                '--disable-dev-shm-usage',
+            ])
+            page = await browser.new_page(viewport={'width': 440, 'height': 300})
+            await page.goto(
+                f'file://{abs_html_path}',
+                wait_until='load',
+                timeout=10000,
+            )
+            # Give JS widgets time to render after resources load
+            await page.wait_for_timeout(1200)
+            screenshot = await page.screenshot(type='jpeg', quality=85, full_page=False)
+            await browser.close()
+            return screenshot
+    except Exception as e:
+        logger.warning("Thumbnail capture failed: %s", e)
+        return None
+
+
+def _generate_thumbnail_svg(title: str) -> str:
+    """Fallback SVG card used when Playwright capture fails."""
+    safe = _html_module.escape(title[:55])
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="440" height="300" viewBox="0 0 440 300">'
+        '<rect width="440" height="300" fill="#0f1c19"/>'
+        '<rect x="0.5" y="0.5" width="439" height="299" fill="none" stroke="#1e3530" stroke-width="1"/>'
+        f'<text x="220" y="155" text-anchor="middle" font-family="system-ui,-apple-system,sans-serif" font-size="13" fill="#8cbfaa" font-weight="500">{safe}</text>'
+        '<text x="220" y="178" text-anchor="middle" font-family="system-ui,-apple-system,sans-serif" font-size="9" fill="#2d5248" letter-spacing="2">DESIGN WIDGET</text>'
+        '</svg>'
+    )
+
+
 def _assemble_document(html: str) -> str:
     """Wrap raw HTML body content in the full OpenGenerativeUI design system document."""
     return f"""<!DOCTYPE html>
@@ -536,6 +576,17 @@ async def generate_design(description: str, model_id: str) -> Dict[str, Any]:
 
     # Derive a short title from the description
     title = description[:80].strip()
+
+    # Save a thumbnail for the tree-view: real screenshot if Playwright succeeds, SVG fallback otherwise
+    screenshot = await _capture_thumbnail(abs_path)
+    if screenshot:
+        thumb_path = abs_path.replace(".html", "_thumb.jpg")
+        with open(thumb_path, "wb") as f:
+            f.write(screenshot)
+    else:
+        thumb_path = abs_path.replace(".html", "_thumb.svg")
+        with open(thumb_path, "w", encoding="utf-8") as f:
+            f.write(_generate_thumbnail_svg(title))
 
     logger.info("Generated design widget: %s → %s", description[:60], relative_path)
 

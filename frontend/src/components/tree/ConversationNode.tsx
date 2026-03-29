@@ -1,9 +1,9 @@
 'use client'
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { Handle, Position, NodeProps } from 'reactflow'
 import { User, Sparkles, AlertTriangle, Loader2, Presentation, Palette } from 'lucide-react'
 import { cn, truncate } from '@/lib/utils'
-import { useThumbnailStore } from '@/store/thumbnailStore'
+import { api } from '@/lib/api'
 
 export interface PairNodeData {
   userContent: string
@@ -33,22 +33,22 @@ function parseDeckTitle(content: string): string {
 }
 
 function DesignThumbnail({ fileId, isActive, isInActivePath }: { fileId: string; isActive: boolean; isInActivePath: boolean }) {
-  const dataUrl = useThumbnailStore(s => s.thumbnails[fileId])
+  const [failed, setFailed] = useState(false)
 
-  if (dataUrl) {
+  if (!failed) {
     return (
       <div className="w-full rounded-md overflow-hidden" style={{ height: 80 }}>
         <img
-          src={dataUrl}
+          src={api.decks.thumbnailUrl(fileId)}
           alt="Widget preview"
           className="w-full h-full object-cover object-top"
           draggable={false}
+          onError={() => setFailed(true)}
         />
       </div>
     )
   }
 
-  // Placeholder shown while thumbnail hasn't been captured yet
   return (
     <div
       className={cn(

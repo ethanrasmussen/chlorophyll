@@ -20,6 +20,23 @@ def _decode_file_id(file_id: str) -> str:
         raise HTTPException(status_code=400, detail="Invalid file ID")
 
 
+@router.get("/{file_id}/thumbnail")
+async def design_thumbnail(file_id: str):
+    """Return the thumbnail for a design widget (JPEG screenshot preferred, SVG fallback)."""
+    relative_path = _decode_file_id(file_id)
+    if ".." in relative_path or relative_path.startswith("/"):
+        raise HTTPException(status_code=400, detail="Invalid file path")
+    base = os.path.realpath(PRESENTON_DATA)
+    for suffix, media_type in [("_thumb.jpg", "image/jpeg"), ("_thumb.svg", "image/svg+xml")]:
+        thumb_relative = relative_path.replace(".html", suffix)
+        filepath = os.path.realpath(os.path.join(PRESENTON_DATA, thumb_relative))
+        if not filepath.startswith(base + os.sep):
+            continue
+        if os.path.isfile(filepath):
+            return FileResponse(filepath, media_type=media_type)
+    raise HTTPException(status_code=404, detail="Thumbnail not found")
+
+
 @router.get("/{file_id}")
 async def download_deck(file_id: str):
     relative_path = _decode_file_id(file_id)

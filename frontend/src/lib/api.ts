@@ -124,6 +124,7 @@ export const api = {
 
   decks: {
     downloadUrl: (fileId: string) => `${BASE}/decks/${fileId}`,
+    thumbnailUrl: (fileId: string) => `${BASE}/decks/${fileId}/thumbnail`,
   },
 }
 

@@ -25,7 +25,13 @@ const nodeTypes = { pairNode: PairNode }
 const edgeTypes = { conversationEdge: ConversationEdge }
 
 const NODE_WIDTH = 220
-const NODE_HEIGHT = 100
+const NODE_HEIGHT_DEFAULT = 100
+const NODE_HEIGHT_DESIGN = 148  // taller to accommodate the thumbnail
+
+function nodeHeight(assistantContent: string | null): number {
+  if (assistantContent?.startsWith('__design__')) return NODE_HEIGHT_DESIGN
+  return NODE_HEIGHT_DEFAULT
+}
 
 interface NodePair {
   userNode: ApiNode
@@ -59,7 +65,7 @@ function layoutPairs(
   g.setDefaultEdgeLabel(() => ({}))
   g.setGraph({ rankdir: 'LR', nodesep: 70, ranksep: 110, marginx: 40, marginy: 40 })
 
-  pairs.forEach(p => g.setNode(p.userNode.id, { width: NODE_WIDTH, height: NODE_HEIGHT }))
+  pairs.forEach(p => g.setNode(p.userNode.id, { width: NODE_WIDTH, height: nodeHeight(p.assistantNode?.content ?? null) }))
 
   // Edge from pair A → pair B when B's userNode.parent_id === A's assistantNode.id
   pairs.forEach(p => {
@@ -83,7 +89,7 @@ function layoutPairs(
     return {
       id: p.userNode.id,
       type: 'pairNode',
-      position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - NODE_HEIGHT / 2 },
+      position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - nodeHeight(p.assistantNode?.content ?? null) / 2 },
       data: {
         userContent: p.userNode.content,
         assistantContent: p.assistantNode?.content ?? null,
@@ -150,8 +156,9 @@ function TreeViewInner() {
     const rfNode = rfNodeId ? nodes.find(n => n.id === rfNodeId) : null
 
     if (rfNode) {
+      const nh = nodeHeight(activePair?.assistantNode?.content ?? null)
       const cx = rfNode.position.x + NODE_WIDTH / 2
-      const cy = rfNode.position.y + NODE_HEIGHT / 2
+      const cy = rfNode.position.y + nh / 2
       setTimeout(() => setCenter(cx, cy, { zoom: 1, duration: 600 }), 100)
     } else {
       setTimeout(() => fitView({ duration: 500, padding: 0.2 }), 100)

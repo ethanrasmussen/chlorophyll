@@ -312,6 +312,9 @@ input[type="checkbox"], input[type="radio"] {
 }
 a { color: var(--color-text-info); text-decoration: none; }
 a:hover { text-decoration: underline; }
+#content {
+  padding: 16px;
+}
 #content > * {
   animation: fadeSlideIn 0.4s ease-out both;
 }
@@ -347,14 +350,42 @@ document.addEventListener('click', function(e) {
 });
 function reportHeight() {
   var content = document.getElementById('content');
-  var h = content ? content.offsetHeight : document.documentElement.scrollHeight;
+  var h = content
+    ? Math.max(content.offsetHeight, content.scrollHeight)
+    : document.documentElement.scrollHeight;
   window.parent.postMessage({ type: 'widget-resize', height: h }, '*');
 }
 var ro = new ResizeObserver(reportHeight);
 ro.observe(document.getElementById('content') || document.body);
 window.addEventListener('load', reportHeight);
 var _resizeInterval = setInterval(reportHeight, 200);
-setTimeout(function() { clearInterval(_resizeInterval); }, 15000);"""
+setTimeout(function() { clearInterval(_resizeInterval); }, 15000);
+// Thumbnail capture — fired after the widget has had time to fully render
+var _fileId = (window.location.pathname.split('/').pop() || '').replace(/[?#].*$/, '');
+function _captureThumbnail() {
+  var el = document.getElementById('content');
+  if (!el) return;
+  var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  var bg = isDark ? '#1a1a18' : '#ffffff';
+  var s = document.createElement('script');
+  s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+  s.onload = function() {
+    html2canvas(el, {
+      scale: 1.0,
+      useCORS: false,
+      allowTaint: false,
+      logging: false,
+      backgroundColor: bg
+    }).then(function(canvas) {
+      try {
+        var dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        window.parent.postMessage({ type: 'widget-thumbnail', dataUrl: dataUrl, fileId: _fileId }, '*');
+      } catch(e) {}
+    }).catch(function(){});
+  };
+  document.head.appendChild(s);
+}
+window.addEventListener('load', function() { setTimeout(_captureThumbnail, 1500); });"""
 
 
 def _assemble_document(html: str) -> str:

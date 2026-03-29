@@ -1,8 +1,9 @@
 'use client'
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { Handle, Position, NodeProps } from 'reactflow'
-import { User, Sparkles, AlertTriangle, Loader2 } from 'lucide-react'
+import { User, Sparkles, AlertTriangle, Loader2, Presentation, Palette } from 'lucide-react'
 import { cn, truncate } from '@/lib/utils'
+import { api } from '@/lib/api'
 
 export interface PairNodeData {
   userContent: string
@@ -11,6 +12,58 @@ export interface PairNodeData {
   assistantIncomplete: boolean
   isInActivePath: boolean
   isActive: boolean
+}
+
+function parseDesignFileId(content: string): string | null {
+  try {
+    const data = JSON.parse(content.slice('__design__'.length))
+    return typeof data.file_id === 'string' ? data.file_id : null
+  } catch {
+    return null
+  }
+}
+
+function parseDeckTitle(content: string): string {
+  try {
+    const data = JSON.parse(content.slice('__deck__'.length))
+    return typeof data.title === 'string' && data.title ? data.title : 'Slide deck'
+  } catch {
+    return 'Slide deck'
+  }
+}
+
+function DesignThumbnail({ fileId, isActive, isInActivePath }: { fileId: string; isActive: boolean; isInActivePath: boolean }) {
+  const [failed, setFailed] = useState(false)
+
+  if (!failed) {
+    return (
+      <div className="w-full rounded-md overflow-hidden" style={{ height: 80 }}>
+        <img
+          src={api.decks.thumbnailUrl(fileId)}
+          alt="Widget preview"
+          className="w-full h-full object-cover object-top"
+          draggable={false}
+          onError={() => setFailed(true)}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className={cn(
+        'w-full rounded-md flex items-center justify-center gap-1.5',
+        'border border-dashed',
+        isActive || isInActivePath
+          ? 'border-accent-primary/30 bg-accent-primary/5'
+          : 'border-border-subtle bg-bg-base'
+      )}
+      style={{ height: 80 }}
+    >
+      <Palette size={11} className="text-accent-primary opacity-60" />
+      <span className="text-[10px] text-text-muted">Design widget</span>
+    </div>
+  )
 }
 
 export const PairNode = memo(function PairNode({ data }: NodeProps<PairNodeData>) {
@@ -25,6 +78,10 @@ export const PairNode = memo(function PairNode({ data }: NodeProps<PairNodeData>
 
   const isPending = assistantContent === null
   const isStreaming = assistantContent === ''
+  const isDesign = !isPending && !isStreaming && assistantContent!.startsWith('__design__')
+  const isDeck = !isPending && !isStreaming && assistantContent!.startsWith('__deck__')
+
+  const designFileId = isDesign ? parseDesignFileId(assistantContent!) : null
 
   return (
     <div
@@ -69,6 +126,18 @@ export const PairNode = memo(function PairNode({ data }: NodeProps<PairNodeData>
             <div className="flex items-center gap-1.5 text-text-muted">
               <Loader2 size={9} className="animate-spin" />
               <span className="text-[10px]">{isStreaming ? 'Responding…' : 'Pending…'}</span>
+            </div>
+          ) : isDesign && designFileId ? (
+            <DesignThumbnail fileId={designFileId} isActive={isActive} isInActivePath={isInActivePath} />
+          ) : isDeck ? (
+            <div className="flex items-center gap-1.5">
+              <Presentation size={10} className="flex-shrink-0 text-accent-primary opacity-70" />
+              <span className={cn(
+                'text-[11px] leading-relaxed break-words',
+                isActive || isInActivePath ? 'text-text-secondary' : 'text-text-muted'
+              )}>
+                {parseDeckTitle(assistantContent!)}
+              </span>
             </div>
           ) : (
             <span className={cn(

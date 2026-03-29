@@ -121,6 +121,106 @@ async def generate_response(
                         pass
             return
 
+        # ── Edit design mode ─────────────────────────────────────────────────
+        if data.edit_design_mode:
+            try:
+                from app.services import design as design_svc
+
+                design_description = data.design_description or (
+                    messages[-1]["content"] if messages else ""
+                )
+
+                yield f"event: tool_call\ndata: {json.dumps({'tool': 'edit_design', 'label': f'Editing interactive widget: \"{design_description[:60]}\"', 'id': 'design', 'node_id': nid})}\n\n"
+
+                design_result = await design_svc.edit_design(data.existing_file_id or "", design_description, data.model_id)
+
+                full_content = "__design__" + json.dumps({
+                    "file_id": design_result["file_id"],
+                    "title": design_result["title"],
+                })
+
+                yield f"event: tool_result\ndata: {json.dumps({'tool': 'edit_design', 'id': 'design', 'summary': 'Widget updated', 'node_id': nid})}\n\n"
+                yield f"event: design\ndata: {json.dumps({**design_result, 'node_id': nid})}\n\n"
+
+                async with db.begin_nested():
+                    await conv_svc.update_node_content(
+                        db, assistant_node.id, full_content, is_incomplete=False
+                    )
+                    from app.schemas.schemas import ConversationUpdate
+                    await conv_svc.update_conversation(
+                        db, conv_id,
+                        ConversationUpdate(last_opened_node_id=assistant_node.id),
+                    )
+                await db.commit()
+
+                yield f"event: done\ndata: {json.dumps({'node_id': nid, 'content': full_content})}\n\n"
+
+            except asyncio.CancelledError:
+                failed = True
+                raise
+            except Exception as exc:
+                failed = True
+                logger.error("Edit design error for node %s: %s", assistant_node.id, exc)
+                yield f"event: error\ndata: {json.dumps({'error': str(exc), 'node_id': nid})}\n\n"
+            finally:
+                if failed and not full_content:
+                    try:
+                        await conv_svc.delete_node(db, assistant_node.id)
+                        await db.commit()
+                    except Exception:
+                        pass
+            return
+
+        # ── Design generation mode ───────────────────────────────────────────
+        if data.design_mode:
+            try:
+                from app.services import design as design_svc
+
+                design_description = data.design_description or (
+                    messages[-1]["content"] if messages else ""
+                )
+
+                yield f"event: tool_call\ndata: {json.dumps({'tool': 'generate_design', 'label': f'Generating interactive widget: \"{design_description[:60]}\"', 'id': 'design', 'node_id': nid})}\n\n"
+
+                design_result = await design_svc.generate_design(design_description, data.model_id)
+
+                full_content = "__design__" + json.dumps({
+                    "file_id": design_result["file_id"],
+                    "title": design_result["title"],
+                })
+
+                yield f"event: tool_result\ndata: {json.dumps({'tool': 'generate_design', 'id': 'design', 'summary': 'Widget generated', 'node_id': nid})}\n\n"
+                yield f"event: design\ndata: {json.dumps({**design_result, 'node_id': nid})}\n\n"
+
+                async with db.begin_nested():
+                    await conv_svc.update_node_content(
+                        db, assistant_node.id, full_content, is_incomplete=False
+                    )
+                    from app.schemas.schemas import ConversationUpdate
+                    await conv_svc.update_conversation(
+                        db, conv_id,
+                        ConversationUpdate(last_opened_node_id=assistant_node.id),
+                    )
+                await db.commit()
+
+                yield f"event: done\ndata: {json.dumps({'node_id': nid, 'content': full_content})}\n\n"
+
+            except asyncio.CancelledError:
+                failed = True
+                raise
+            except Exception as exc:
+                failed = True
+                logger.error("Design generation error for node %s: %s", assistant_node.id, exc)
+                yield f"event: error\ndata: {json.dumps({'error': str(exc), 'node_id': nid})}\n\n"
+            finally:
+                if failed and not full_content:
+                    try:
+                        await conv_svc.delete_node(db, assistant_node.id)
+                        await db.commit()
+                    except Exception:
+                        pass
+            return
+
         # ── Normal LLM streaming ─────────────────────────────────────────────
         try:
             async for event_type, event_data in llm_svc.stream_response(

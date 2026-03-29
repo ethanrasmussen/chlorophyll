@@ -36,7 +36,7 @@ open `http://localhost:3000` in browser
 - **Search** — Full-text search across all conversations.
 - **System prompts** — Global default prompt + per-conversation override.
 - **Persistent history** — All conversations stored in PostgreSQL, survives container restarts.
-- **Slash commands** — Slash commands (detailed below) enable deep web-based research, PPTX slide deck generation, and branch management tools.
+- **Slash commands** — Slash commands (detailed below) enable deep web-based research, PPTX slide deck generation, UI widget design, and branch management tools.
 
 ## Chat Branching & Tree View
 
@@ -55,6 +55,12 @@ https://github.com/user-attachments/assets/80341e19-050c-4d24-8d90-9efdeadc7ec5
 https://github.com/user-attachments/assets/36842998-a6fa-41e6-b5d2-36f9b536295c
 
 *Chlorophyll supports web search out the box, with `/research` slash command for deep research with citations. DDG used by default, with Brave support available (and recommended, see below for setup). Note that demo video is sped up for GH limitations; deep research in example took ~90 seconds.*
+
+## UI Widget Design Tools
+
+video demo --design
+
+*Use the `/design` slash command to generate interactive UI widgets, which can be further refined via `/editdesign`. Note demo video is sped up for GH limitations; widget generation in example took ~60 seconds per generation.*
 
 ## Image Generation
 

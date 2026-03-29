@@ -79,6 +79,10 @@ class GenerateRequest(BaseModel):
     research_mode: bool = False
     deck_mode: bool = False
     deck_topic: Optional[str] = None
+    design_mode: bool = False
+    design_description: Optional[str] = None
+    edit_design_mode: bool = False
+    existing_file_id: Optional[str] = None
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────

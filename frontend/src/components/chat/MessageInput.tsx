@@ -1,6 +1,6 @@
 'use client'
-import { useState, useRef, useEffect } from 'react'
-import { ArrowUp, Square, GitBranch, X, GitFork, FlaskConical, Presentation } from 'lucide-react'
+import { useState, useRef, useEffect, useMemo } from 'react'
+import { ArrowUp, Square, GitBranch, X, GitFork, FlaskConical, Presentation, Palette, PencilLine } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useConversationStore } from '@/store/conversationStore'
 import { ModelSelector } from '@/components/ui/ModelSelector'
@@ -15,6 +15,7 @@ export function MessageInput() {
     branchFromNodeId,
     setBranchFrom,
     treeNodes,
+    currentPath,
   } = useConversationStore()
 
   const [input, setInput] = useState('')
@@ -31,7 +32,22 @@ export function MessageInput() {
   const isMultiBranch = !!parsed?.multiBranch
   const isResearch = !!parsed?.researchMode
   const isDeck = !!parsed?.deckMode && !isMultiBranch
+  const isDesign = !!parsed?.designMode && !isMultiBranch
+  const isEditDesign = !!parsed?.editDesignMode && !isMultiBranch
   const branchCount = parsed?.multiBranch?.branches.length ?? 0
+
+  const ancestorDesign = useMemo(() => {
+    for (let i = currentPath.length - 1; i >= 0; i--) {
+      const node = currentPath[i]
+      if (node.role === 'assistant' && node.content?.startsWith('__design__')) {
+        try {
+          const d = JSON.parse(node.content.slice('__design__'.length))
+          if (typeof d.file_id === 'string' && d.file_id) return d as { file_id: string; title: string }
+        } catch {}
+      }
+    }
+    return null
+  }, [currentPath])
 
   const handleSubmit = async () => {
     if (!input.trim() || isGenerating) return
@@ -47,11 +63,18 @@ export function MessageInput() {
         p.researchMode,
       )
     } else {
+      const effectiveDesignMode = p.editDesignMode ? false : p.designMode
+      const effectiveEditMode = p.editDesignMode
+      const effectiveFileId = p.editDesignMode ? (ancestorDesign?.file_id ?? '') : undefined
       await sendMessage(
         p.cleanContent,
         p.researchMode,
         p.deckMode,
         p.deckTopic || p.cleanContent,
+        effectiveDesignMode,
+        p.designDescription || p.cleanContent,
+        effectiveEditMode,
+        effectiveFileId,
       )
     }
   }
@@ -71,7 +94,7 @@ export function MessageInput() {
     (branchSourceNode && branchSourceNode.content.length > 50 ? '…' : '')
 
   // Determine send button appearance
-  const sendVariant = isMultiBranch ? 'multi' : isDeck ? 'deck' : isResearch ? 'research' : 'default'
+  const sendVariant = isMultiBranch ? 'multi' : isDeck ? 'deck' : isEditDesign ? 'editdesign' : isDesign ? 'design' : isResearch ? 'research' : 'default'
 
   return (
     <div className="flex-shrink-0 border-t border-border-subtle bg-bg-base px-4 py-3">
@@ -122,10 +145,39 @@ export function MessageInput() {
           </div>
         )}
 
+        {/* Design mode */}
+        {isDesign && (
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-accent-primary/10 border border-accent-primary/20 text-xs text-accent-glow">
+            <Palette size={11} className="flex-shrink-0" />
+            <span>
+              Interactive design mode — generates an embedded visual widget
+              {parsed?.designDescription ? ` · "${parsed.designDescription}"` : ''}
+            </span>
+          </div>
+        )}
+
+        {/* Edit design mode */}
+        {isEditDesign && (
+          ancestorDesign ? (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-accent-primary/10 border border-accent-primary/20 text-xs text-accent-glow">
+              <PencilLine size={11} className="flex-shrink-0" />
+              <span>
+                Edit design mode — will modify existing widget
+                {parsed?.editDesignDescription ? ` · "${parsed.editDesignDescription}"` : ''}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-warning/10 border border-warning/20 text-xs text-warning">
+              <PencilLine size={11} className="flex-shrink-0" />
+              <span>No design widget found in conversation history — will create a new widget instead</span>
+            </div>
+          )
+        )}
+
         {/* Input area */}
         <div className={cn(
           'relative bg-bg-surface border rounded-xl p-1 transition-all',
-          isMultiBranch || isDeck
+          isMultiBranch || isDeck || isDesign || isEditDesign
             ? 'border-accent-primary/50 focus-within:border-accent-primary/70'
             : isResearch
             ? 'border-accent-secondary/50 focus-within:border-accent-secondary/70'
@@ -141,7 +193,7 @@ export function MessageInput() {
             placeholder={
               branchFromNodeId
                 ? 'Type your branch… (/branch for multiple, /research, /deck <topic>)'
-                : 'Message… (/branch to split, /endbranch to append, /research, /deck <topic>)'
+                : 'Message… (/branch, /endbranch, /research, /deck <topic>, /design <description>, /editdesign <changes>)'
             }
             rows={1}
             className="w-full bg-transparent px-4 py-3 text-sm text-text-primary placeholder:text-text-muted resize-none focus:outline-none disabled:opacity-60"
@@ -169,6 +221,8 @@ export function MessageInput() {
                     ? 'bg-accent-primary hover:bg-accent-glow text-bg-base shadow-glow'
                     : sendVariant === 'deck'
                     ? 'bg-accent-primary hover:bg-accent-glow text-bg-base shadow-glow'
+                    : sendVariant === 'design'
+                    ? 'bg-accent-primary hover:bg-accent-glow text-bg-base shadow-glow'
                     : 'bg-accent-secondary hover:bg-accent-primary text-white shadow-glow-sm'
                 )}
                 title={
@@ -176,6 +230,10 @@ export function MessageInput() {
                     ? `Create ${branchCount} branches (Enter)`
                     : sendVariant === 'deck'
                     ? 'Generate slide deck (Enter)'
+                    : sendVariant === 'editdesign'
+                    ? 'Edit interactive widget (Enter)'
+                    : sendVariant === 'design'
+                    ? 'Generate interactive widget (Enter)'
                     : sendVariant === 'research'
                     ? 'Deep research (Enter)'
                     : 'Send (Enter)'
@@ -185,6 +243,10 @@ export function MessageInput() {
                   ? <GitFork size={15} />
                   : sendVariant === 'deck'
                   ? <Presentation size={15} />
+                  : sendVariant === 'editdesign'
+                  ? <PencilLine size={15} />
+                  : sendVariant === 'design'
+                  ? <Palette size={15} />
                   : sendVariant === 'research'
                   ? <FlaskConical size={15} />
                   : <ArrowUp size={16} />

@@ -124,6 +124,7 @@ export const api = {
 
   decks: {
     downloadUrl: (fileId: string) => `${BASE}/decks/${fileId}`,
+    thumbnailUrl: (fileId: string) => `${BASE}/decks/${fileId}/thumbnail`,
   },
 }
 
@@ -135,7 +136,7 @@ export interface DeckSlide {
 }
 
 export interface StreamEvent {
-  type: 'token' | 'done' | 'error' | 'tool_call' | 'tool_result' | 'deck'
+  type: 'token' | 'done' | 'error' | 'tool_call' | 'tool_result' | 'deck' | 'design'
   // token events
   token?: string
   node_id?: string
@@ -152,6 +153,7 @@ export interface StreamEvent {
   file_id?: string
   pdf_file_id?: string
   slide_image_ids?: string[]
+  // design events (file_id and title shared with deck)
 }
 
 export async function* streamGenerate(
@@ -163,6 +165,10 @@ export async function* streamGenerate(
   researchMode: boolean = false,
   deckMode: boolean = false,
   deckTopic?: string,
+  designMode: boolean = false,
+  designDescription?: string,
+  editDesignMode: boolean = false,
+  existingFileId?: string,
 ): AsyncGenerator<StreamEvent> {
   const res = await fetch(`${BASE}/conversations/${convId}/nodes/${nodeId}/generate`, {
     method: 'POST',
@@ -173,6 +179,10 @@ export async function* streamGenerate(
       research_mode: researchMode,
       deck_mode: deckMode,
       deck_topic: deckTopic,
+      design_mode: designMode,
+      design_description: designDescription,
+      edit_design_mode: editDesignMode,
+      existing_file_id: existingFileId,
     }),
     signal,
   })

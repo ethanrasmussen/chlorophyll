@@ -6,12 +6,13 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import {
   GitBranch, Pencil, RefreshCw, Copy, Check, User, Sparkles,
-  AlertTriangle, Loader2, Search, Globe, ImageIcon, FlaskConical, Presentation,
+  AlertTriangle, Loader2, Search, Globe, ImageIcon, FlaskConical, Presentation, Palette,
 } from 'lucide-react'
 import { cn, relativeTime, formatAbsoluteTime } from '@/lib/utils'
 import { useConversationStore, ToolEvent } from '@/store/conversationStore'
 import { BranchNavigator } from './BranchNavigator'
 import { DeckPreview } from './DeckPreview'
+import { DesignPreview } from './DesignPreview'
 import type { Node } from '@/lib/api'
 
 interface MessageBubbleProps {
@@ -70,6 +71,7 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
   }
 
   const content = isStreaming ? (streamingContent ?? '') : node.content
+  const isDesignContent = content.startsWith('__design__')
 
   // Determine parent node for branch navigator
   const parentNode = node.parent_id ? treeNodes.find(n => n.id === node.parent_id) : null
@@ -78,7 +80,8 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
     <div
       className={cn(
         'group flex flex-col gap-1 animate-fade-up',
-        isUser ? 'items-end' : 'items-start'
+        isUser ? 'items-end' : 'items-start',
+        isDesignContent && 'w-full'
       )}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
@@ -90,7 +93,8 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
 
       {/* Message card */}
       <div className={cn(
-        'relative max-w-[85%] rounded-xl px-4 py-3',
+        'relative rounded-xl',
+        isDesignContent ? 'w-full px-4 py-3' : 'max-w-[85%] px-4 py-3',
         isUser
           ? 'bg-user-bubble border border-accent-secondary/20 rounded-br-sm'
           : 'bg-assistant-card border border-border-subtle rounded-bl-sm',
@@ -169,6 +173,15 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
               return <p className="text-sm text-text-muted italic">Deck data unavailable</p>
             }
           })()
+        ) : content.startsWith('__design__') ? (
+          (() => {
+            try {
+              const design = JSON.parse(content.slice('__design__'.length))
+              return <DesignPreview {...design} />
+            } catch {
+              return <p className="text-sm text-text-muted italic">Design data unavailable</p>
+            }
+          })()
         ) : (
           <div className="message-prose">
             {isStreaming && !content ? (
@@ -206,7 +219,7 @@ export function MessageBubble({ node, isLast, isStreaming, streamingContent }: M
         )}
 
         {/* Streaming cursor */}
-        {isStreaming && content && !content.startsWith('__deck__') && (
+        {isStreaming && content && !content.startsWith('__deck__') && !content.startsWith('__design__') && (
           <span className="inline-block w-0.5 h-4 bg-accent-primary ml-0.5 animate-pulse" />
         )}
       </div>
@@ -342,11 +355,12 @@ function TypingIndicator() {
 }
 
 const TOOL_ICONS: Record<string, React.ReactNode> = {
-  web_search:    <Search size={10} />,
-  fetch_url:     <Globe size={10} />,
-  generate_image:<ImageIcon size={10} />,
-  deep_research: <FlaskConical size={10} />,
-  generate_deck: <Presentation size={10} />,
+  web_search:      <Search size={10} />,
+  fetch_url:       <Globe size={10} />,
+  generate_image:  <ImageIcon size={10} />,
+  deep_research:   <FlaskConical size={10} />,
+  generate_deck:   <Presentation size={10} />,
+  generate_design: <Palette size={10} />,
 }
 
 function ToolEventBadge({ event }: { event: ToolEvent }) {

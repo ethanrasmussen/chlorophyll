@@ -9,6 +9,7 @@ import base64
 import html as _html_module
 import logging
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any, Dict
@@ -36,6 +37,23 @@ def _load_skill(name: str) -> str:
 _MASTER_PLAYBOOK = _load_skill("master-agent-playbook")
 _SVG_SKILL = _load_skill("svg-diagram-skill")
 _SKILLS_VOL2 = _load_skill("agent-skills-vol2")
+
+_EDIT_SYSTEM_PROMPT = f"""\
+You are an expert frontend developer editing an existing HTML widget embedded in a chat interface.
+
+The user will provide the current widget body HTML and a description of changes to make.
+Respond with ONLY the modified HTML body content — no markdown fences, no explanation.
+
+Rules (same as original):
+1. Return ONLY HTML — no markdown fences, no prose
+2. Never hardcode colors — use CSS variables (--color-text-primary, --color-background-primary, etc.)
+3. No outer background wrapper
+4. Use full width: top-level elements width: 100%
+5. External CDN libraries allowed: cdnjs.cloudflare.com, esm.sh, cdn.jsdelivr.net, unpkg.com
+6. Preserve existing functionality unless the user asks to change it
+
+{_MASTER_PLAYBOOK}
+"""
 
 # ── System prompt ─────────────────────────────────────────────────────────────
 
@@ -472,19 +490,20 @@ def _encode_relative(relative_path: str) -> str:
 
 # ── LLM call ──────────────────────────────────────────────────────────────────
 
-async def _generate_html(description: str, model_id: str) -> str:
+async def _generate_html(description: str, model_id: str, system_prompt: str = None, user_message: str = None) -> str:
     provider = settings.get_provider_for_model(model_id)
     if not provider:
         raise ValueError(f"No provider configured for model '{model_id}'")
 
-    user_content = f"Create an interactive HTML widget for: {description}"
+    sp = system_prompt or DESIGN_SYSTEM_PROMPT
+    uc = user_message or f"Create an interactive HTML widget for: {description}"
 
     if provider.provider_type == "anthropic":
-        return await _html_anthropic(provider, model_id, user_content)
-    return await _html_openai(provider, model_id, user_content)
+        return await _html_anthropic(provider, model_id, uc, sp)
+    return await _html_openai(provider, model_id, uc, sp)
 
 
-async def _html_anthropic(provider, model_id: str, user_content: str) -> str:
+async def _html_anthropic(provider, model_id: str, user_content: str, system_prompt: str = None) -> str:
     from anthropic import AsyncAnthropic
 
     extra: Dict = {}
@@ -501,7 +520,7 @@ async def _html_anthropic(provider, model_id: str, user_content: str) -> str:
     response = await client.messages.create(
         model=model_id,
         max_tokens=8192,
-        system=DESIGN_SYSTEM_PROMPT,
+        system=system_prompt or DESIGN_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_content}],
     )
     return next(
@@ -509,7 +528,7 @@ async def _html_anthropic(provider, model_id: str, user_content: str) -> str:
     )
 
 
-async def _html_openai(provider, model_id: str, user_content: str) -> str:
+async def _html_openai(provider, model_id: str, user_content: str, system_prompt: str = None) -> str:
     from openai import AsyncOpenAI
 
     if provider.api_key_header and provider.api_key_header.lower() != "authorization":
@@ -528,7 +547,7 @@ async def _html_openai(provider, model_id: str, user_content: str) -> str:
         model=model_id,
         max_tokens=8192,
         messages=[
-            {"role": "system", "content": DESIGN_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt or DESIGN_SYSTEM_PROMPT},
             {"role": "user", "content": user_content},
         ],
     )
@@ -589,5 +608,65 @@ async def generate_design(description: str, model_id: str) -> Dict[str, Any]:
             f.write(_generate_thumbnail_svg(title))
 
     logger.info("Generated design widget: %s → %s", description[:60], relative_path)
+
+    return {"file_id": file_id, "title": title}
+
+
+async def edit_design(existing_file_id: str, description: str, model_id: str) -> Dict[str, Any]:
+    """
+    Edit an existing HTML widget identified by *existing_file_id*.
+    Returns {file_id, title} for the newly saved file.
+    Falls back to generate_design() if the existing file cannot be read.
+    """
+    try:
+        # Decode base64url to get the relative path
+        padding = 4 - len(existing_file_id) % 4
+        padded = existing_file_id + "=" * (padding % 4)
+        relative_path = base64.urlsafe_b64decode(padded).decode()
+        abs_path = os.path.join(PRESENTON_DATA, relative_path)
+
+        with open(abs_path, "r", encoding="utf-8") as f:
+            existing_html = f.read()
+
+        # Extract body content from the assembled document
+        match = re.search(r'<div id="content">(.*?)</div>\s*<script', existing_html, re.DOTALL)
+        body_html = match.group(1).strip() if match else existing_html
+
+        user_message = f"Current widget HTML:\n\n{body_html}\n\nChanges to make: {description}"
+
+        raw_html = await _generate_html(description, model_id, system_prompt=_EDIT_SYSTEM_PROMPT, user_message=user_message)
+    except Exception as e:
+        logger.warning("edit_design: could not read existing file (%s), falling back to generate_design", e)
+        return await generate_design(description, model_id)
+
+    html_body = _clean_html(raw_html)
+    document = _assemble_document(html_body)
+
+    # Save as a new file with a new UUID
+    designs_dir = os.path.join(PRESENTON_DATA, "designs")
+    os.makedirs(designs_dir, exist_ok=True)
+
+    file_uuid = str(uuid.uuid4())
+    new_relative_path = f"designs/{file_uuid}.html"
+    new_abs_path = os.path.join(PRESENTON_DATA, new_relative_path)
+
+    with open(new_abs_path, "w", encoding="utf-8") as f:
+        f.write(document)
+
+    file_id = _encode_relative(new_relative_path)
+    title = description[:80].strip()
+
+    # Capture thumbnail
+    screenshot = await _capture_thumbnail(new_abs_path)
+    if screenshot:
+        thumb_path = new_abs_path.replace(".html", "_thumb.jpg")
+        with open(thumb_path, "wb") as f:
+            f.write(screenshot)
+    else:
+        thumb_path = new_abs_path.replace(".html", "_thumb.svg")
+        with open(thumb_path, "w", encoding="utf-8") as f:
+            f.write(_generate_thumbnail_svg(title))
+
+    logger.info("Edited design widget: %s → %s", description[:60], new_relative_path)
 
     return {"file_id": file_id, "title": title}

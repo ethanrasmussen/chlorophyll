@@ -1,6 +1,6 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
-import { ArrowUp, FlaskConical, Presentation, AlertTriangle, Palette } from 'lucide-react'
+import { ArrowUp, FlaskConical, Presentation, AlertTriangle, Palette, PencilLine } from 'lucide-react'
 import { useConversationStore } from '@/store/conversationStore'
 import { ModelSelector } from '@/components/ui/ModelSelector'
 import { cn } from '@/lib/utils'
@@ -30,6 +30,7 @@ export function SplashScreen() {
   const isResearch = !!parsed?.researchMode && !warnBranch
   const isDeck = !!parsed?.deckMode && !parsed?.multiBranch
   const isDesign = !!parsed?.designMode && !parsed?.multiBranch
+  const isEditDesign = !!parsed?.editDesignMode && !parsed?.multiBranch
 
   const handleSubmit = async () => {
     if (!input.trim() || isGenerating) return
@@ -38,15 +39,29 @@ export function SplashScreen() {
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
 
     // /branch and /endbranch are not usable as the first message — send cleanContent only
-    await createConversationAndSend(
-      p.cleanContent || p.deckTopic || p.designDescription,
-      undefined,
-      p.researchMode,
-      p.deckMode,
-      p.deckTopic || p.cleanContent,
-      p.designMode,
-      p.designDescription || p.cleanContent,
-    )
+    if (p.editDesignMode) {
+      // No ancestor design at splash — fall back to creating a new widget
+      await createConversationAndSend(
+        p.cleanContent || p.editDesignDescription,
+        undefined,
+        p.researchMode,
+        false,
+        undefined,
+        true,
+        p.editDesignDescription || p.cleanContent,
+        false,
+      )
+    } else {
+      await createConversationAndSend(
+        p.cleanContent || p.deckTopic || p.designDescription,
+        undefined,
+        p.researchMode,
+        p.deckMode,
+        p.deckTopic || p.cleanContent,
+        p.designMode,
+        p.designDescription || p.cleanContent,
+      )
+    }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -56,7 +71,7 @@ export function SplashScreen() {
     }
   }
 
-  const sendVariant = isDeck ? 'deck' : isDesign ? 'design' : isResearch ? 'research' : 'default'
+  const sendVariant = isDeck ? 'deck' : isEditDesign ? 'editdesign' : isDesign ? 'design' : isResearch ? 'research' : 'default'
 
   return (
     <div className="flex flex-col items-center justify-center flex-1 px-6 relative overflow-hidden">
@@ -124,11 +139,19 @@ export function SplashScreen() {
             </div>
           )}
 
+          {/* Edit design mode — at splash there is no ancestor, always warn */}
+          {isEditDesign && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-warning/10 border border-warning/20 text-warning text-xs">
+              <PencilLine size={11} className="flex-shrink-0" />
+              <span>No design found — will create a new widget instead</span>
+            </div>
+          )}
+
           <div className={cn(
             'relative bg-bg-surface border rounded-xl p-1 shadow-glow-sm transition-all',
             warnBranch
               ? 'border-warning/40 focus-within:border-warning/60'
-              : isDeck || isDesign
+              : isDeck || isDesign || isEditDesign
               ? 'border-accent-primary/50 focus-within:border-accent-primary/70'
               : isResearch
               ? 'border-accent-secondary/50 focus-within:border-accent-secondary/70'
@@ -139,7 +162,7 @@ export function SplashScreen() {
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Start a new conversation… (/research, /deck <topic>, /design <description>)"
+              placeholder="Start a new conversation… (/research, /deck <topic>, /design <description>, /editdesign <changes>)"
               rows={1}
               className="w-full bg-transparent px-4 py-3 text-sm text-text-primary placeholder:text-text-muted resize-none focus:outline-none"
               style={{ minHeight: '44px', maxHeight: '160px' }}
@@ -164,6 +187,8 @@ export function SplashScreen() {
                 title={
                   sendVariant === 'deck'
                     ? 'Generate slide deck (Enter)'
+                    : sendVariant === 'editdesign'
+                    ? 'Edit interactive widget (Enter)'
                     : sendVariant === 'design'
                     ? 'Generate interactive widget (Enter)'
                     : sendVariant === 'research'
@@ -173,6 +198,8 @@ export function SplashScreen() {
               >
                 {sendVariant === 'deck'
                   ? <Presentation size={15} />
+                  : sendVariant === 'editdesign'
+                  ? <PencilLine size={15} />
                   : sendVariant === 'design'
                   ? <Palette size={15} />
                   : sendVariant === 'research'

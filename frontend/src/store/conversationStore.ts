@@ -38,8 +38,8 @@ interface ConversationStore {
   setSelectedModel: (model: string) => void
   setBranchFrom: (nodeId: string | null) => void
 
-  createConversationAndSend: (content: string, systemPrompt?: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string) => Promise<void>
-  sendMessage: (content: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string) => Promise<void>
+  createConversationAndSend: (content: string, systemPrompt?: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string, editDesignMode?: boolean, existingFileId?: string) => Promise<void>
+  sendMessage: (content: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string, editDesignMode?: boolean, existingFileId?: string) => Promise<void>
   regenerate: (assistantNodeId: string) => Promise<void>
   stopGeneration: () => Promise<void>
   editAndResend: (userNodeId: string, newContent: string) => Promise<void>
@@ -53,7 +53,7 @@ interface ConversationStore {
   refreshTreeNodes: () => Promise<void>
 
   // Internal
-  _streamResponse: (convId: string, userNodeId: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string) => Promise<void>
+  _streamResponse: (convId: string, userNodeId: string, researchMode?: boolean, deckMode?: boolean, deckTopic?: string, designMode?: boolean, designDescription?: string, editDesignMode?: boolean, existingFileId?: string) => Promise<void>
 }
 
 export const useConversationStore = create<ConversationStore>((set, get) => ({
@@ -128,7 +128,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     set({ treeNodes: nodes })
   },
 
-  createConversationAndSend: async (content, systemPrompt, researchMode = false, deckMode = false, deckTopic, designMode = false, designDescription) => {
+  createConversationAndSend: async (content, systemPrompt, researchMode = false, deckMode = false, deckTopic, designMode = false, designDescription, editDesignMode = false, existingFileId = undefined) => {
     const conv = await api.conversations.create({ system_prompt: systemPrompt })
     set(s => ({ conversations: [conv, ...s.conversations] }))
     set({ activeConversationId: conv.id, treeNodes: [], currentPath: [] })
@@ -142,10 +142,10 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       activeNodeId: userNode.id,
     }))
 
-    await get()._streamResponse(conv.id, userNode.id, researchMode, deckMode, deckTopic, designMode, designDescription)
+    await get()._streamResponse(conv.id, userNode.id, researchMode, deckMode, deckTopic, designMode, designDescription, editDesignMode, existingFileId)
   },
 
-  sendMessage: async (content, researchMode = false, deckMode = false, deckTopic, designMode = false, designDescription) => {
+  sendMessage: async (content, researchMode = false, deckMode = false, deckTopic, designMode = false, designDescription, editDesignMode = false, existingFileId = undefined) => {
     const { activeConversationId, currentPath, branchFromNodeId } = get()
     if (!activeConversationId) return
 
@@ -167,7 +167,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
       branchFromNodeId: null,
     }))
 
-    await get()._streamResponse(activeConversationId, userNode.id, researchMode, deckMode, deckTopic, designMode, designDescription)
+    await get()._streamResponse(activeConversationId, userNode.id, researchMode, deckMode, deckTopic, designMode, designDescription, editDesignMode, existingFileId)
   },
 
   regenerate: async (assistantNodeId) => {
@@ -316,7 +316,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     }))
   },
 
-  _streamResponse: async (convId, userNodeId, researchMode = false, deckMode = false, deckTopic?, designMode = false, designDescription?) => {
+  _streamResponse: async (convId, userNodeId, researchMode = false, deckMode = false, deckTopic?, designMode = false, designDescription?, editDesignMode = false, existingFileId?) => {
     const { selectedModel } = get()
     const controller = new AbortController()
 
@@ -348,7 +348,7 @@ export const useConversationStore = create<ConversationStore>((set, get) => ({
     try {
       for await (const event of streamGenerate(
         convId, userNodeId, selectedModel, undefined, controller.signal,
-        researchMode, deckMode, deckTopic, designMode, designDescription
+        researchMode, deckMode, deckTopic, designMode, designDescription, editDesignMode, existingFileId
       )) {
         if (event.type === 'tool_call') {
           set(s => ({

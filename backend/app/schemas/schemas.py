@@ -81,6 +81,8 @@ class GenerateRequest(BaseModel):
     deck_topic: Optional[str] = None
     design_mode: bool = False
     design_description: Optional[str] = None
+    edit_design_mode: bool = False
+    existing_file_id: Optional[str] = None
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────

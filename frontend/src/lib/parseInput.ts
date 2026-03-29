@@ -5,6 +5,8 @@ export interface ParsedInput {
   deckTopic: string
   designMode: boolean
   designDescription: string
+  editDesignMode: boolean
+  editDesignDescription: string
   multiBranch: { preamble: string; branches: string[]; suffix: string } | null
 }
 
@@ -31,7 +33,13 @@ export function parseInput(raw: string): ParsedInput {
   const deckTopic = deckLineMatch ? (deckLineMatch[1] ?? '').trim() : ''
   working = working.replace(/\/deck(?:\s+[^\n]*)?/gi, '').trim()
 
-  // 2b. Extract /design [description] — captures rest of the line as the description
+  // 2b. Extract /editdesign [changes] — must come BEFORE /design to avoid /design matching within /editdesign
+  const editDesignLineMatch = working.match(/\/editdesign(?:\s+([^\n]*))?/i)
+  const editDesignMode = !!editDesignLineMatch
+  const editDesignDescription = editDesignLineMatch ? (editDesignLineMatch[1] ?? '').trim() : ''
+  working = working.replace(/\/editdesign(?:\s+[^\n]*)?/gi, '').trim()
+
+  // 2c. Extract /design [description] — captures rest of the line as the description
   const designLineMatch = working.match(/\/design(?:\s+([^\n]*))?/i)
   const designMode = !!designLineMatch
   const designDescription = designLineMatch ? (designLineMatch[1] ?? '').trim() : ''
@@ -70,9 +78,9 @@ export function parseInput(raw: string): ParsedInput {
 
   // cleanContent: working text after stripping all directives
   // For deck/design mode with no remaining text, use the topic/description as the message
-  const cleanContent = working || deckTopic || designDescription
+  const cleanContent = working || deckTopic || editDesignDescription || designDescription
 
-  return { cleanContent, researchMode, deckMode, deckTopic, designMode, designDescription, multiBranch }
+  return { cleanContent, researchMode, deckMode, deckTopic, designMode, designDescription, editDesignMode, editDesignDescription, multiBranch }
 }
 
 /** Returns true if the raw input contains any /branch or /endbranch directive. */

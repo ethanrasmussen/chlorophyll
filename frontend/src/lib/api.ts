@@ -167,6 +167,8 @@ export async function* streamGenerate(
   deckTopic?: string,
   designMode: boolean = false,
   designDescription?: string,
+  editDesignMode: boolean = false,
+  existingFileId?: string,
 ): AsyncGenerator<StreamEvent> {
   const res = await fetch(`${BASE}/conversations/${convId}/nodes/${nodeId}/generate`, {
     method: 'POST',
@@ -179,6 +181,8 @@ export async function* streamGenerate(
       deck_topic: deckTopic,
       design_mode: designMode,
       design_description: designDescription,
+      edit_design_mode: editDesignMode,
+      existing_file_id: existingFileId,
     }),
     signal,
   })

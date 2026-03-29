@@ -58,7 +58,7 @@ https://github.com/user-attachments/assets/36842998-a6fa-41e6-b5d2-36f9b536295c
 
 ## UI Widget Design Tools
 
-video demo --design
+https://github.com/user-attachments/assets/a721d1f3-09d4-4b31-a6c3-5acd1898ff37
 
 *Use the `/design` slash command to generate interactive UI widgets, which can be further refined via `/editdesign`. Note demo video is sped up for GH limitations; widget generation in example took ~60 seconds per generation.*
 
